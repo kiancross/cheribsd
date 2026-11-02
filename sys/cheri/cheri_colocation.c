@@ -86,6 +86,8 @@ struct sx		switcher_lock;
 #define	SWITCHER_LOCK()		sx_xlock(&switcher_lock)
 #define	SWITCHER_UNLOCK()	sx_xunlock(&switcher_lock)
 
+#define	COVACATE_WCHAN(td)	(&(td)->td_scb)
+
 static int colocation_debug;
 SYSCTL_INT(_debug, OID_AUTO, colocation_debug, CTLFLAG_RWTUN,
     &colocation_debug, 0, "Enable process colocation debugging");
@@ -377,7 +379,7 @@ colocation_vacate(struct thread *td)
 	 * refetch its args from the updated trapframe, and then execute
 	 * whatever syscall we've just entered.
 	 */
-	wakeup(&hometd->td_scb);
+	wakeup(COVACATE_WCHAN(hometd));
 
 	/*
 	 * Continue as usual, but calling covacate(2) instead of whatever
@@ -697,7 +699,7 @@ kern_covacate(struct thread *td)
 	int error;
 
 	SWITCHER_LOCK();
-	error = msleep(&td->td_scb, &switcher_lock,
+	error = msleep(COVACATE_WCHAN(td), &switcher_lock,
 	    PPAUSE | PCATCH, "covacate", 0);
 	SWITCHER_UNLOCK();
 
