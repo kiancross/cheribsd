@@ -209,7 +209,7 @@ colocation_fetch_caller_scb(struct thread *td, struct switchercb *scbp)
 }
 
 static bool
-colocation_fetch_callee_scb(struct thread *td, struct switchercb *scbp)
+colocation_fetch_target_scb(struct thread *td, struct switchercb *scbp)
 {
 	if (td->td_scb == NULL) {
 		/*
@@ -220,15 +220,15 @@ colocation_fetch_callee_scb(struct thread *td, struct switchercb *scbp)
 
 	colocation_copyin_scb(td->td_scb, scbp);
 
-	if (cheri_gettag(scbp->scb_callee_scb) == 0 ||
-	    cheri_getlen(scbp->scb_callee_scb) == 0) {
+	if (cheri_gettag(scbp->scb_target_scb) == 0 ||
+	    cheri_getlen(scbp->scb_target_scb) == 0) {
 		/*
 		 * Not in cocall.
 		 */
 		return (false);
 	}
 
-	colocation_copyin_scb(scbp->scb_callee_scb, scbp);
+	colocation_copyin_scb(scbp->scb_target_scb, scbp);
 
 	return (true);
 }
@@ -828,7 +828,7 @@ db_print_scb(struct thread *td, struct switchercb *scbp)
 		db_print_cap(td, "    scb_caller_scb:       ",
 		    scbp->scb_caller_scb);
 	}
-	db_print_cap(td, "    scb_callee_scb:       ", scbp->scb_callee_scb);
+	db_print_cap(td, "    scb_target_scb:       ", scbp->scb_target_scb);
 	db_print_cap(td, "    scb_home_td:          ", scbp->scb_home_td);
 	db_print_cap(td, "    scb_borrower_td:      ", scbp->scb_borrower_td);
 	db_print_cap(td, "    scb_target_unsealcap: ",
@@ -956,7 +956,7 @@ DB_SHOW_COMMAND(scb, db_show_scb)
 		}
 
 		td = curthread;
-		have_scb = colocation_fetch_callee_scb(td, &scb);
+		have_scb = colocation_fetch_target_scb(td, &scb);
 		if (have_scb) {
 			if (hometd != (__cheri_fromcap struct thread *)scb.scb_home_td) {
 				td = (__cheri_fromcap struct thread *)scb.scb_home_td;
