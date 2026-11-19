@@ -160,23 +160,12 @@ colocation_fetch_scb(struct thread *td, struct switchercb *scbp)
 }
 
 static void
-colocation_copyout_scb(void * __capability scbcap,
-    const struct switchercb *scbp)
+colocation_sucap(void * __capability addr, const void * __capability value)
 {
 	int error __diagused;
 
-	KASSERT(scbcap != NULL, ("%s: NULL addr", __func__));
-
-	error = copyoutcap(scbp, scbcap, sizeof(*scbp));
-	KASSERT(error == 0, ("%s: copyoutcap to %#lp failed with error %d",
-	    __func__, scbcap, error));
-}
-
-static void
-colocation_store_scb(struct thread *td, struct switchercb *scbp)
-{
-
-	colocation_copyout_scb(td->td_scb, scbp);
+	error = sucap(addr, (intcap_t)value);
+	KASSERT(error == 0, ("%s: sucap to %#lp failed", __func__, addr));
 }
 
 static bool
@@ -262,15 +251,14 @@ colocation_thread_exit(struct thread *td)
 	struct vmspace *vmspace;
 	struct coname *con, *con_temp;
 	void * __capability target;
-	struct switchercb scb;
-	bool have_scb;
+	struct switchercb * __capability tdcap;
 
-	have_scb = colocation_fetch_scb(td, &scb);
-	if (!have_scb)
+	tdcap = td->td_scb;
+	if (tdcap == NULL)
 		return;
 
 	if (counregister_on_exit) {
-		target = cheri_seal(td->td_scb, switcher_target_sealcap);
+		target = cheri_seal(tdcap, switcher_target_sealcap);
 
 		vmspace = td->td_proc->p_vmspace;
 
@@ -286,18 +274,17 @@ colocation_thread_exit(struct thread *td)
 		vm_map_unlock(&vmspace->vm_map);
 	}
 
-	COLOCATION_DEBUG("terminating thread %p, scb %lp",
-	    td, td->td_scb);
+	COLOCATION_DEBUG("terminating thread %p, scb %lp", td, tdcap);
 
 	/*
 	 * Set scb_caller_scb to a special "null" capability, so that cocall(2)
 	 * can see the callee thread is dead.
 	 */
-	scb.scb_caller_scb = errno_cap(ENOLINK);
-	scb.scb_home_td = NULL;
-	scb.scb_borrower_td = NULL;
+	colocation_sucap(&tdcap->scb_caller_scb, errno_cap(ENOLINK));
 
-	colocation_store_scb(td, &scb);
+	colocation_sucap(&tdcap->scb_home_td, NULL);
+	colocation_sucap(&tdcap->scb_borrower_td, NULL);
+
 	td->td_scb = NULL;
 }
 
@@ -312,6 +299,7 @@ void
 colocation_vacate(struct thread *td)
 {
 	struct switchercb scb;
+	struct switchercb * __capability tdcap;
 	struct thread *hometd;
 	struct trapframe hometrapframe;
 	bool have_scb;
@@ -401,8 +389,8 @@ colocation_vacate(struct thread *td)
 #error "what architecture is this?"
 #endif
 
-	scb.scb_borrower_td = NULL;
-	colocation_store_scb(td, &scb);
+	tdcap = td->td_scb;
+	colocation_sucap(&tdcap->scb_borrower_td, NULL);
 }
 
 bool
@@ -477,7 +465,7 @@ colocation_switcher_onfault(struct thread *td, struct trapframe *trapframe,
 static int
 setup_scb(struct thread *td)
 {
-	struct switchercb scb;
+	struct switchercb * __capability tdcap;
 	vm_map_t map;
 	vm_pointer_t addr;
 	int rv;
@@ -502,13 +490,12 @@ setup_scb(struct thread *td)
 	    addr, PAGE_SIZE, 0);
 #endif
 
-	//printf("%s: scb at %p, td %p\n", __func__, (void *)addr, td);
-	memset(&scb, 0, sizeof(scb));
-	scb.scb_target_unsealcap = switcher_target_sealcap;
-	scb.scb_home_td = (__cheri_tocap void * __capability)td;
-	scb.scb_borrower_td = NULL;
-	scb.scb_caller_scb = errno_cap(EAGAIN);
-	colocation_store_scb(td, &scb);
+	/* The new page is zero-filled, so only non-zero fields need a store. */
+	tdcap = td->td_scb;
+	colocation_sucap(&tdcap->scb_target_unsealcap, switcher_target_sealcap);
+	colocation_sucap(&tdcap->scb_home_td,
+	    (__cheri_tocap void * __capability)td);
+	colocation_sucap(&tdcap->scb_caller_scb, errno_cap(EAGAIN));
 
 	return (0);
 }
