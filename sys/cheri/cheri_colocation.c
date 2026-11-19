@@ -360,12 +360,10 @@ colocation_vacate(struct thread *td)
 
 #ifdef __aarch64__
 	/*
-	 * Because this thread was borrowed by a callee coprocess this
-	 * register contains the starting address of the thread local storage
-	 * (TLS) of another thread. This overwrites this address with the
-	 * TLS starting address that actually belongs to this thread.
-	 * We have to do this here because the value in this register is written
-	 * to kernel data structures when we execute covacate later on.
+	 * This register holds the guest's TLS pointer.  Restore the TLS
+	 * pointer of td's own code, which the switcher saved in td's SCB, so
+	 * that the context switch in covacate(2)'s sleep saves it in td's pcb
+	 * for when that code returns to td.
 	 */
 	WRITE_SPECIALREG_CAP(ctpidr_el0, scb.scb_tls);
 #endif
@@ -706,8 +704,8 @@ kern_covacate(struct thread *td)
 
 	if (error == 0) {
 		/*
-		 * We got woken up.  This means we got our userspace thread back
-		 * (its context is in our trapframe) and we can return with ERESTART,
+		 * We got woken up.  This means our own code is back (its
+		 * context is in our trapframe) and we can return with ERESTART,
 		 * to "bounce back" and execute the syscall userspace requested.
 		 */
 		//printf("%s: got switched to, td %p, returning ERESTART\n", __func__, td);
@@ -720,7 +718,7 @@ kern_covacate(struct thread *td)
 }
 
 /*
- * XXX: Twose two seem a bit... too simple.  Proceed with caution.
+ * XXX: These two seem a bit... too simple.  Proceed with caution.
  *
  * XXX: Perhaps we should make sure that both sides are running
  *      in the same address space.  But if they're not, then

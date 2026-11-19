@@ -71,8 +71,8 @@
 #define	PROC_CHERI_C18N_CTL	1003	/* en/dis CHERI compartmentalisation */
 #define	PROC_CHERI_C18N_STATUS	1004	/* query CHERI compartmentalisation status */
 #endif
-#define	PROC_CHERI_COLOCATION_CTL 1005	/* en/dis CHERI revocation */
-#define	PROC_CHERI_COLOCATION_STATUS 1006 /* query CHERI revocation status */
+#define	PROC_CHERI_COLOCATION_CTL 1005	/* en/dis opportunistic colocation */
+#define	PROC_CHERI_COLOCATION_STATUS 1006 /* query opportunistic colocation */
 
 /* Operations for PROC_SPROTECT (passed in integer arg). */
 #define	PPROT_OP(x)	((x) & 0xf)
