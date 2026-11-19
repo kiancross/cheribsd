@@ -91,9 +91,8 @@
 	clc	ct4, SCB_INBUF(\scb)
 	cld	t5, SCB_INLEN(\scb)
 
-	sub	t3, \outlen, t5
 	mv	\copied, t5
-	bgez	t3, .Lcopy_loop
+	bgeu	\outlen, t5, .Lcopy_loop
 	mv	t5, \outlen
 	mv	\copied, \outlen
 
