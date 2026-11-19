@@ -135,3 +135,17 @@ skip_need_cheri_revoke(const struct cheri_test *ctp __unused)
 		return ("Kernel does not support revocation");
 	return (NULL);
 }
+
+/*
+ * A test that panics or hangs the kernel stops the whole run, so these tests
+ * are skipped unless CHERIBSDTEST_RUN_PANICS is set.
+ */
+const char *
+skip_known_panic(const struct cheri_test *ctp __unused)
+{
+	if (getenv("CHERIBSDTEST_RUN_PANICS") != NULL)
+		return (NULL);
+
+	return ("Panics or hangs the kernel; set CHERIBSDTEST_RUN_PANICS to "
+	    "run it");
+}
