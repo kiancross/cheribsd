@@ -833,9 +833,8 @@ db_print_scb(struct thread *td, struct switchercb *scbp)
 	    scbp->scb_target_unsealcap);
 	db_print_cap(td, "    scb_csp:              ", scbp->scb_csp);
 	db_print_cap(td, "    scb_cra:              ", scbp->scb_cra);
-	db_print_cap(td, "    scb_cookiep (ca2):    ", scbp->scb_cookiep);
-	db_print_cap(td, "    scb_inbuf (ca5):      ", scbp->scb_inbuf);
-	db_printf(       "    scb_inlen (a6):       %zd\n", scbp->scb_inlen);
+	db_print_cap(td, "    scb_inbuf:            ", scbp->scb_inbuf);
+	db_printf(       "    scb_inlen:            %zu\n", scbp->scb_inlen);
 	db_print_cap(td, "    scb_cookiep:          ", scbp->scb_cookiep);
 #ifdef __aarch64__
 	db_print_cap(td, "    scb_c19:              ", scbp->scb_c19);
