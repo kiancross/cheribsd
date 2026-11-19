@@ -90,8 +90,7 @@
 	mov	csp, c10
 	ldr	c30, SCB_CRA(\scb)
 
-#ifdef can_build_now
-	ldr	q8, SCB_Q9(\scb)
+	ldr	q8, SCB_Q8(\scb)
 	ldr	q9, SCB_Q9(\scb)
 	ldr	q10, SCB_Q10(\scb)
 	ldr	q11, SCB_Q11(\scb)
@@ -99,18 +98,6 @@
 	ldr	q13, SCB_Q13(\scb)
 	ldr	q14, SCB_Q14(\scb)
 	ldr	q15, SCB_Q15(\scb)
-#else
-	add	c9, \scb, #3*CHERICAP_SIZE
-	# XXX: Won't compile if the immediate is #0, that's why we need the line above
-	ldr	q8, [c9, #1*CHERICAP_SIZE]
-	ldr	q9, [c9, #2*CHERICAP_SIZE]
-	ldr	q10, [c9, #3*CHERICAP_SIZE]
-	ldr	q11, [c9, #4*CHERICAP_SIZE]
-	ldr	q12, [c9, #5*CHERICAP_SIZE]
-	ldr	q13, [c9, #6*CHERICAP_SIZE]
-	ldr	q14, [c9, #7*CHERICAP_SIZE]
-	ldr	q15, [c9, #8*CHERICAP_SIZE]
-#endif
 
 	ldr	x10, SCB_FPCR(\scb)
 	msr	FPCR, x10
