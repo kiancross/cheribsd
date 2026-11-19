@@ -32,6 +32,10 @@ ptraddr_t cheribsdtest_dynamic_get_dummy_fptr_addr(void);
 
 void * __capability cheribsdtest_dynamic_identity_cap(void * __capability cap);
 
+#ifdef __CHERI_PURE_CAPABILITY__
+void * __capability cheribsdtest_dynamic_get_csp(void);
+#endif
+
 int cheribsdtest_dynamic_ifunc(void);
 
 extern _Thread_local int cheribsdtest_dynamic_tls_var;
