@@ -339,7 +339,7 @@ FBSD_1.4 {
 FBSD_1.5 {
 	coexecve;
 	coexecvec;
-	cogetpid;
+	cogetcallerpid;
 	elf_aux_info;
 	fhstat;
 	fhstatfs;

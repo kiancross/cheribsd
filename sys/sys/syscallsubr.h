@@ -774,7 +774,7 @@ int	kern_coregister(struct thread *td, const char * __capability namep,
 	    void * __capability * __capability capp);
 int	kern_colookup(struct thread *td, const char * __capability namep,
 	    void * __capability * __capability capp);
-int	kern_cogetpid(struct thread *td, pid_t * __capability pidp);
+int	kern_cogetcallerpid(struct thread *td, pid_t * __capability pidp);
 int	kern_covacate(struct thread *td);
 
 #endif /* !_SYS_SYSCALLSUBR_H_ */
