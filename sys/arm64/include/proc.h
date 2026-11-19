@@ -43,22 +43,29 @@
  */
 struct switchercb {
 	/*
-	 * Caller context: context of the thread that cocalled us.
-	 * This also serves as the callee's spinlock.  Must be first,
-	 * as the cllc instruction doesn't take an offset.
+	 * SCB of the code that cocalled us.  This also serves as our
+	 * spinlock.  Must be first, as the load-exclusive instructions
+	 * don't take an offset.  It holds one of three things:
 	 *
-	 * This can also be set to a zero-length capability, with the offset
-	 * equal to errno to be returned by cocall(2).
+	 *  - NULL: no cocall is in progress, and a cocall can take the lock.
+	 *
+	 *  - A capability to the caller's SCB: a cocall is in progress.
+	 *
+	 *  - A zero-length capability whose offset is the errno that
+	 *    cocall(2) returns: EAGAIN before the callee first calls
+	 *    coaccept(2), EPROTOTYPE while it serves cocalls through
+	 *    coaccept_slow(2), and ENOLINK once its thread has exited.
 	 */
 	struct switchercb * __capability	scb_caller_scb;
 
 	/*
-	 * Callee context, context of the thread we're cocalling into.
+	 * Target: the callee's SCB while we wait in a cocall.
 	 */
 	struct switchercb * __capability	scb_target_scb;
 
 	/*
-	 * Thread owning the context; the same thread that called cosetup(2).
+	 * Home thread: the thread that constructed this SCB with cosetup(2), or
+	 * NULL once that thread has exited.
 	 */
 	struct thread * __capability		scb_home_td;
 
@@ -70,14 +77,15 @@ struct switchercb {
 	struct thread * __capability		scb_borrower_td;
 
 	/*
-	 * Capability to unseal peer context.
+	 * Copy of switcher_target_sealcap, with which the switcher unseals
+	 * cocall targets.
 	 */
 	void * __capability			scb_target_unsealcap;
 
 	/*
-	 * Floating point.  The reason for this being here and not
-	 * below is that the immediate offset range for ldr/str
-	 * instructions is smaller when used with vector registers.
+	 * Callee-saved floating-point registers q8-q15.  Note that they sit
+	 * before the fields below because ldr and str have a smaller immediate
+	 * offset range for vector registers.
 	 */
 	__uint128_t				scb_q8;
 	__uint128_t				scb_q9;
@@ -89,42 +97,28 @@ struct switchercb {
 	__uint128_t				scb_q15;
 
 	/*
-	 * XXX
+	 * Stack pointer and return address, saved on entry to the switcher.
 	 */
 	void * __capability			scb_csp;
-
-	/*
-	 * XXX
-	 */
 	void * __capability			scb_cra;
 
 	/*
-	 * XXX
+	 * The outbuf, outlen, inbuf, and inlen arguments of cocall(2) or
+	 * coaccept(2).
 	 */
 	const void * __capability		scb_outbuf;
-
-	/*
-	 * XXX
-	 */
 	size_t					scb_outlen;
-
-	/*
-	 * XXX
-	 */
 	void * __capability			scb_inbuf;
-
-	/*
-	 * XXX
-	 */
 	size_t					scb_inlen;
 
 	/*
-	 * XXX
+	 * The cookiep argument of coaccept(2): where a cocall puts the
+	 * caller's cookie, or NULL.
 	 */
 	void * __capability			scb_cookiep;
 
 	/*
-	 * Remaining calee-saved part of CPU context.
+	 * Callee-saved registers c19-c28.
 	 */
 	void * __capability			scb_c19;
 	void * __capability			scb_c20;
@@ -138,10 +132,13 @@ struct switchercb {
 	void * __capability			scb_c28;
 
 	/*
-	 * RCTPIDR_EL0
+	 * TLS pointer (CTPIDR_EL0).
 	 */
 	void * __capability			scb_tls;
 
+	/*
+	 * Floating-point control and status registers (FPCR and FPSR).
+	 */
 	void * __capability			scb_fpcr;
 	void * __capability			scb_fpsr;
 

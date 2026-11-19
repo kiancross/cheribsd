@@ -137,7 +137,7 @@ SWITCHER_ENTRY(switcher_cocall)
 	clc	cra, SCB_CRA(callee)
 
 	/*
-	 * Do the data transfer.
+	 * Copy the caller's output buffer into the callee's input buffer.
 	 *
 	 * XXX: Could use some optimization.
 	 */
@@ -201,7 +201,7 @@ SWITCHER_LABEL(switcher_cocall_copy_end)
 	li x31, 0
 
 	/*
-	 * "Return" to the callee - or the caller, if returning error.
+	 * "Return" to the callee, or to the caller if returning an error.
 	 */
 	cret
 .Llock_busy:
@@ -217,7 +217,7 @@ SWITCHER_LABEL(switcher_cocall_copy_end)
 	nop
 
 	/*
-	 * Nope - length zero means we need to return error encoded as offset.
+	 * No: length zero means we need to return error encoded as offset.
 	 */
 	cgetoffset	a0, ct1
 	li	t0, 1
