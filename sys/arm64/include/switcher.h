@@ -145,12 +145,8 @@
 	ldr	c12, SCB_INBUF(\scb)
 	ldr	x13, SCB_INLEN(\scb)
 
-	/* XXX: use csel */
-	sub	x11, \outlen, x13
-	cmp	x11, #0
-	bge	.Lhave_copy_len
-	mov	x13, \outlen
-.Lhave_copy_len:
+	cmp	\outlen, x13
+	csel	x13, x13, \outlen, hs
 	mov	\copied, x13
 
 	.ifnb \start_label

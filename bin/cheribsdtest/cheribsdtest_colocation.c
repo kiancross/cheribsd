@@ -690,11 +690,7 @@ copy_length_callee(void)
 CHERIBSDTEST(colocation_copy_length,
     "Check that a cocall and its reply each use the input length when it "
     "is far smaller than the output length",
-    .ct_child_func = copy_length_callee,
-    .ct_xfail_reason =
-	"The switchers treat the difference between the two lengths as a "
-	"signed number, and so incorrectly use the output length when it is "
-	"larger by 2^63 or more")
+    .ct_child_func = copy_length_callee)
 {
 	void *target;
 	intcap_t buf = 0;
