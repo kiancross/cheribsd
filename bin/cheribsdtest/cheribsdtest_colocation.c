@@ -648,6 +648,80 @@ CHERIBSDTEST(colocation_callee_cpu_time,
 	}
 }
 
+#define	COLOCATION_COPY_LENGTH_SERVICE	"colocation_copy_length"
+
+/*
+ * The largest length that cocall() and coaccept() accept (must be a multiple
+ * of the capability size).  It is far larger than the test's 16-byte input
+ * length, so code that compares the two is likely to fail if it confuses
+ * signed and unsigned values or lets their difference wrap around.
+ */
+#define	COPY_LENGTH_MAX	(SIZE_MAX & ~(sizeof(void * __capability) - 1))
+
+static void __dead2
+copy_length_callee(void)
+{
+	intcap_t buf = 0;
+	ssize_t received;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_COPY_LENGTH_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	received = coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf));
+	if (received < 0)
+		err(EX_OSERR, "coaccept");
+
+	/* The reply carries the number of bytes that the cocall copied in. */
+	buf = received;
+
+	/*
+	 * The output length is far more than buf holds, so the copy must use
+	 * the caller's input length.
+	 */
+	if (coaccept(NULL, &buf, COPY_LENGTH_MAX, &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "second coaccept returned");
+}
+
+CHERIBSDTEST(colocation_copy_length,
+    "Check that a cocall and its reply each use the input length when it "
+    "is far smaller than the output length",
+    .ct_child_func = copy_length_callee,
+    .ct_xfail_reason =
+	"The switchers treat the difference between the two lengths as a "
+	"signed number, and so incorrectly use the output length when it is "
+	"larger by 2^63 or more")
+{
+	void *target;
+	intcap_t buf = 0;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_COPY_LENGTH_SERVICE, pid);
+
+	/*
+	 * The output length is far more than buf holds, so the copy must use
+	 * the callee's input length.
+	 */
+	cocall_or_fail(target, &buf, COPY_LENGTH_MAX, &buf, sizeof(buf));
+
+	if (buf != sizeof(buf))
+		cheribsdtest_failure_errx("callee received %zd bytes, want %zu",
+		    (ssize_t)buf, sizeof(buf));
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_SINGLE_CLIENT_SERVICE	"colocation_single_client"
 
 static void
