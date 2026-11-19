@@ -228,8 +228,6 @@ CHERIBSDTEST(colocation_coaccept,
 		 * We need to wait for the child to coregister. Right
 		 * now the best we can do is spin unless we use a pipe/socket
 		 * to synchronize.
-		 *
-		 * XXX: set a timeout?
 		 */
 		while ((error = colookup(/* ctp->ct_name */ "XXX", &target)) != 0 &&
 		    errno == ESRCH && waitpid(fork_pid, &res, WNOHANG) == 0)
