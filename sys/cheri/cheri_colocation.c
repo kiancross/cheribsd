@@ -39,6 +39,7 @@ __FBSDID("$FreeBSD$");
 #include <sys/file.h>
 #include <sys/filedesc.h>
 #include <sys/kernel.h>
+#include <sys/limits.h>
 #include <sys/mman.h>
 #include <sys/proc.h>
 #include <sys/sx.h>
@@ -61,6 +62,9 @@ __FBSDID("$FreeBSD$");
 #include <vm/vm_map.h>
 
 #include <machine/pcb.h>
+#ifdef VFP
+#include <machine/vfp.h>
+#endif
 
 #ifdef DDB
 #include <ddb/ddb.h>
@@ -321,6 +325,78 @@ colocation_thread_exit(struct thread *td)
 	td->td_scb = NULL;
 }
 
+#ifdef __aarch64__
+/*
+ * The trapframe swap leaves the guest's TLS pointer in CTPIDR_EL0.  Restore
+ * the TLS pointer of the runner's own code, which the switcher saved in
+ * runnerscb.  The context switch in covacate(2) then preserves the TLS
+ * pointer in the runner's pcb until the runner's code is sent home.
+ */
+static void
+colocation_restore_tls(const struct switchercb *runnerscb)
+{
+
+	WRITE_SPECIALREG_CAP(ctpidr_el0, runnerscb->scb_tls);
+}
+#endif
+
+#ifdef VFP
+/*
+ * Copy the userspace FP state of runnertd, the current thread, to hometd.
+ */
+static void
+colocation_send_fpstate_home(struct thread *runnertd, struct thread *hometd)
+{
+
+	THREAD_LOCK_ASSERT(hometd, MA_OWNED);
+	KASSERT(TD_IS_SLEEPING(hometd),
+	    ("%s: home td %p has not switched out", __func__, hometd));
+	KASSERT((runnertd->td_pcb->pcb_fpflags & PCB_FP_SVEVALID) == 0 &&
+	    (hometd->td_pcb->pcb_fpflags & PCB_FP_SVEVALID) == 0,
+	    ("%s: a thread has SVE state, which the copy does not include",
+	    __func__));
+
+	/*
+	 * The kernel saves FP state lazily, so runnertd's state may still be in
+	 * the registers rather than in the pcb that the copy reads.
+	 */
+	vfp_save_state(runnertd, runnertd->td_pcb);
+
+	*hometd->td_pcb->pcb_fpusaved = *runnertd->td_pcb->pcb_fpusaved;
+
+	/*
+	 * hometd's old FP values may still be in the registers of the CPU where
+	 * hometd last used FP.  As an optimisation, vfp_restore_state_common()
+	 * keeps those registers, rather than reloading from the pcb, if hometd
+	 * next uses FP on that CPU before any other thread does.  The copied
+	 * values would then be lost.  UINT_MAX matches no CPU and so forces the
+	 * reload.
+	 */
+	hometd->td_pcb->pcb_vfpcpu = UINT_MAX;
+}
+#endif
+
+/*
+ * Send home the user state stored outside the trapframe: the guest's FP state
+ * to hometd, and the TLS pointer (CTPIDR_EL0) of runnertd's own code back to
+ * runnertd.  hometd's pcb already holds the guest's TLS pointer.
+ */
+static void
+colocation_send_pcb_state_home(struct thread *runnertd, struct thread *hometd,
+    const struct switchercb *runnerscb)
+{
+
+	/* RISC-V keeps its TLS pointer, tp, in the trapframe. */
+#ifdef __aarch64__
+	colocation_restore_tls(runnerscb);
+#endif
+
+	/* XXX: RISC-V leaves the guest's FP registers behind. */
+#ifdef VFP
+	colocation_send_fpstate_home(runnertd, hometd);
+#endif
+}
+
 /*
  * Called from trap(), through colocation_vacate_or_sleep(), on each syscall.
  * A syscall made by a guest on td's thread must run on the guest's home
@@ -388,10 +464,15 @@ colocation_vacate(struct thread *td)
 #endif
 
 	/*
-	 * The swap needs hometd to be asleep in covacate(2), for two reasons:
+	 * The swap needs hometd to be asleep in covacate(2), for three reasons:
 	 *
 	 *  - hometd's trapframe must not be in use.  A running hometd can
 	 *    change its trapframe, so the copy taken here could then be stale.
+	 *
+	 *  - On arm64, hometd's FP state must be saved in its pcb, where
+	 *    colocation_send_fpstate_home() overwrites it.  Until hometd
+	 *    switches out (indicated by TD_IS_SLEEPING), that state can still
+	 *    be in the FP registers.
 	 *
 	 *  - The wakeup below must reach hometd.  If hometd had entered
 	 *    covacate(2) but were not yet asleep, the wakeup would come before
@@ -414,15 +495,7 @@ colocation_vacate(struct thread *td)
 		return (false);
 	}
 
-#ifdef __aarch64__
-	/*
-	 * This register holds the guest's TLS pointer.  Restore the TLS
-	 * pointer of td's own code, which the switcher saved in td's SCB, so
-	 * that the context switch in covacate(2)'s sleep saves it in td's pcb
-	 * for when that code returns to td.
-	 */
-	WRITE_SPECIALREG_CAP(ctpidr_el0, scb.scb_tls);
-#endif
+	colocation_send_pcb_state_home(td, hometd, &scb);
 
 	memcpy(&hometrapframe, hometd->td_frame, sizeof(struct trapframe));
 	memcpy(hometd->td_frame, td->td_frame, sizeof(struct trapframe));
