@@ -464,7 +464,8 @@ colocation_send_pcb_state_home(struct thread *runnertd, struct thread *hometd,
  * trapframes.  After the swap, the home thread's trapframe holds the guest's
  * syscall, and td's trapframe holds the home thread's call to covacate(2).  The
  * home thread then wakes and runs the syscall, and td enters covacate(2) to
- * wait for its own process's code.
+ * wait for its own process's code.  The guest's syscall can be covacate(2)
+ * itself, which the switcher issues when the guest makes its first coaccept().
  *
  * Return false, without swapping, if the home thread is not asleep in
  * covacate(2).
@@ -500,22 +501,6 @@ colocation_vacate(struct thread *td)
 		SWITCHER_UNLOCK();
 		return (false);
 	}
-
-#if   defined(__riscv)
-	KASSERT(td->td_frame->tf_t[0] != SYS_covacate,
-	    ("%s: vacating for covacate(); home td_sa.code %ld; td %p, pid %d (%s); home td %p, home pid %d (%s)\n",
-	    __func__, (long)hometd->td_frame->tf_t[0],
-	    td, td->td_proc->p_pid, td->td_proc->p_comm,
-	    hometd, hometd->td_proc->p_pid, hometd->td_proc->p_comm));
-#elif defined(__aarch64__)
-	KASSERT(td->td_frame->tf_x[8] != SYS_covacate,
-	    ("%s: vacating for covacate(); home td_sa.code %ld; td %p, pid %d (%s); home td %p, home pid %d (%s)\n",
-	    __func__, (long)hometd->td_frame->tf_x[8],
-	    td, td->td_proc->p_pid, td->td_proc->p_comm,
-	    hometd, hometd->td_proc->p_pid, hometd->td_proc->p_comm));
-#else
-#error "what architecture is this?"
-#endif
 
 	KASSERT(td == (__cheri_fromcap struct thread *)scb.scb_home_td,
 	    ("%s: td %p != scb_home_td %p\n", __func__, td, (__cheri_fromcap struct thread *)scb.scb_home_td));
