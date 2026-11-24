@@ -91,6 +91,9 @@ struct sx		switcher_lock;
 #define	SLOW_CALL_WCHAN(targetcap)					\
 	((__cheri_fromcap const void *)(targetcap))
 
+/* Sleep for about 10 ms between retries. */
+#define	VACATE_SLEEP_TICKS	(hz / 100)
+
 static int colocation_debug;
 SYSCTL_INT(_debug, OID_AUTO, colocation_debug, CTLFLAG_RWTUN,
     &colocation_debug, 0, "Enable process colocation debugging");
@@ -319,32 +322,33 @@ colocation_thread_exit(struct thread *td)
 }
 
 /*
- * Assign our trapframe (userspace context) to the thread waiting
- * in covacate(2) and wake it up; it'll return to userspace with ERESTART
- * and then bounce back.
+ * Called from trap(), through colocation_vacate_or_sleep(), on each syscall.
+ * A syscall made by a guest on td's thread must run on the guest's home
+ * thread, as the guest's process.  The home thread waits in covacate(2) for
+ * the guest's code, so send the code home by swapping the two threads'
+ * trapframes.  After the swap, the home thread's trapframe holds the guest's
+ * syscall, and td's trapframe holds the home thread's call to covacate(2).  The
+ * home thread then wakes and runs the syscall, and td enters covacate(2) to
+ * wait for its own process's code.
  *
- * Called from trap().
+ * Return false, without swapping, if the home thread is not asleep in
+ * covacate(2).
  */
-void
+static bool
 colocation_vacate(struct thread *td)
 {
 	struct switchercb scb;
 	struct switchercb * __capability tdcap;
 	struct thread *hometd;
 	struct trapframe hometrapframe;
-	bool have_scb;
+	bool vacant;
 
-	have_scb = colocation_fetch_scb(td, &scb);
-	if (!have_scb)
-		return;
+	if (!colocation_fetch_scb(td, &scb) || scb.scb_borrower_td == NULL) {
+		/* td hosts no guest. */
+		return (true);
+	}
 
 	hometd = (__cheri_fromcap struct thread *)scb.scb_borrower_td;
-	if (hometd == NULL) {
-		/*
-		 * Nothing borrowed yet.
-		 */
-		return;
-	}
 
 #if   defined(__riscv)
 	KASSERT(td->td_frame->tf_t[0] != SYS_covacate,
@@ -377,6 +381,32 @@ colocation_vacate(struct thread *td)
 		kdb_enter(KDB_WHY_CHERI, "vacate");
 #endif
 
+	/*
+	 * The swap needs hometd to be asleep in covacate(2), for two reasons:
+	 *
+	 *  - hometd's trapframe must not be in use.  A running hometd can
+	 *    change its trapframe, so the copy taken here could then be stale.
+	 *
+	 *  - The wakeup below must reach hometd.  If hometd had entered
+	 *    covacate(2) but were not yet asleep, the wakeup would come before
+	 *    the sleep and be lost.
+	 *
+	 * Holding hometd's thread lock stops anything from waking hometd
+	 * between this check and the end of the swap.
+	 */
+	thread_lock(hometd);
+	vacant = TD_IS_SLEEPING(hometd) &&
+	    hometd->td_wchan == COVACATE_WCHAN(hometd);
+
+	/*
+	 * XXX: if hometd hosts a guest, td retries for as long as that guest
+	 * stays.  If hometd has exited, td retries for ever.
+	 */
+	if (!vacant) {
+		thread_unlock(hometd);
+		return (false);
+	}
+
 #ifdef __aarch64__
 	/*
 	 * This register holds the guest's TLS pointer.  Restore the TLS
@@ -390,6 +420,7 @@ colocation_vacate(struct thread *td)
 	memcpy(&hometrapframe, hometd->td_frame, sizeof(struct trapframe));
 	memcpy(hometd->td_frame, td->td_frame, sizeof(struct trapframe));
 	memcpy(td->td_frame, &hometrapframe, sizeof(struct trapframe));
+	thread_unlock(hometd);
 
 	/*
 	 * Wake up the other thread, which should return with ERESTART,
@@ -421,6 +452,23 @@ colocation_vacate(struct thread *td)
 
 	tdcap = td->td_scb;
 	colocation_sucap(&tdcap->scb_borrower_td, NULL);
+
+	return (true);
+}
+
+/*
+ * Like colocation_vacate(), but sleep briefly before returning false, so that
+ * td's retries do not delay the home thread (due to CPU contention).
+ */
+bool
+colocation_vacate_or_sleep(struct thread *td)
+{
+
+	if (colocation_vacate(td))
+		return (true);
+
+	pause("vacate", VACATE_SLEEP_TICKS);
+	return (false);
 }
 
 bool

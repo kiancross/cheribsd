@@ -1266,11 +1266,7 @@ CHERIBSDTEST(colocation_served_incumbent_vacate,
     "the first caller's next syscall runs on its own thread as itself "
     "(multi-client cocall)",
     .ct_child_func = colocation_served_incumbent_child,
-    /*
-     * XXX: the incumbent's syscall swaps trapframes with the newcomer,
-     * which is not waiting in covacate(2), and the SYS_covacate KASSERT
-     * fires.
-     */
+    /* XXX: the test times out, and B then cannot be killed. */
     .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
 	"Multi-client cocall is not yet supported: a second caller's cocall "
@@ -1752,11 +1748,7 @@ CHERIBSDTEST(colocation_nested_incumbent_vacate,
     "callee's syscall and the first caller's next syscall each run as their "
     "own process (multi-client cocall)",
     .ct_child_func = colocation_nested_incumbent_child,
-    /*
-     * XXX: the check fails with a wrong pid, or the kernel panics: A's
-     * syscall can swap trapframes with TC, which is not waiting in
-     * covacate(2), and the SYS_covacate KASSERT fires.
-     */
+    /* XXX: the test can time out, and B then cannot be killed. */
     .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
 	"Multi-client cocall is not yet supported: a second caller's cocall "
@@ -2120,13 +2112,13 @@ home_not_yet_asleep_callee(void)
 }
 
 /*
- * Ends the hold on TB once B's syscall has tried to send B's code home.
- * Because of a bug, this can be detected when TA is asleep in covacate(2).
+ * Ends the hold on TB once B's syscall has tried to send B's code home,
+ * which leaves TA asleep in its retry (wait message "vacate").
  */
 static void __dead2
 home_not_yet_asleep_releaser(pid_t caller)
 {
-	while (!is_asleep_in(caller, "covacate"))
+	while (!is_asleep_in(caller, "vacate"))
 		usleep(1000);
 
 	set_fail_point(HOME_NOT_YET_ASLEEP_FAIL_POINT, "off");
@@ -2150,11 +2142,7 @@ CHERIBSDTEST(colocation_home_not_yet_asleep,
     "Check that a callee's syscall during a cocall runs, as the callee, even "
     "when the callee's own thread is not yet asleep in covacate(2)",
     .ct_child_func = home_not_yet_asleep_callee,
-    .ct_check_skip = skip_without_root,
-    .ct_xfail_reason =
-	"The kernel moves the callee's syscall to the callee's own thread "
-	"before that thread is asleep in covacate(2), so the wakeup is lost "
-	"and the syscall never runs")
+    .ct_check_skip = skip_without_root)
 {
 	char setting[64];
 	void *target;
