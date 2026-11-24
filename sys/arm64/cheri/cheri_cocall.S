@@ -113,8 +113,10 @@ SWITCHER_ENTRY(switcher_cocall)
 	 *  - Before the reply, the syscall runs as B.  See
 	 *    cheribsdtest colocation_pending_incumbent_vacate.
 	 *
-	 *  - After the reply, the syscall trips the SYS_covacate
-	 *    KASSERT in colocation_vacate().  See cheribsdtest
+	 *  - After the reply, B's record names C's thread, which is
+	 *    not waiting in covacate(2), so colocation_vacate()
+	 *    returns false and trap() restarts the syscall until
+	 *    C's thread sleeps in covacate(2).  See cheribsdtest
 	 *    colocation_served_incumbent_vacate.
 	 */
 	ldr	x9, SCB_BORROWER_TD(c8)

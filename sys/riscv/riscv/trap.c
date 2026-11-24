@@ -684,7 +684,15 @@ do_trap_user(struct trapframe *frame)
 	case SCAUSE_ECALL_USER:
 		frame->tf_sepc += 4;	/* Next instruction */
 #if __has_feature(capabilities)
-		colocation_vacate(td);
+		if (!colocation_vacate_or_sleep(td)) {
+			/*
+			 * The code on this thread could not be moved back to
+			 * its home thread.  Restart the syscall to try again.
+			 */
+			cpu_set_syscall_retval(td, ERESTART);
+			userret(td, frame);
+			break;
+		}
 #endif
 		ecall_handler();
 		break;
