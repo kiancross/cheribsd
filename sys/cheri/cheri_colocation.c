@@ -348,6 +348,12 @@ colocation_vacate(struct thread *td)
 		return (true);
 	}
 
+	/*
+	 * Hold switcher_lock, the interlock of covacate(2)'s sleep, so that
+	 * hometd sees the swap and the clear of td's record as one step, even
+	 * if a signal wakes it.
+	 */
+	SWITCHER_LOCK();
 	hometd = (__cheri_fromcap struct thread *)scb.scb_borrower_td;
 
 #if   defined(__riscv)
@@ -404,6 +410,7 @@ colocation_vacate(struct thread *td)
 	 */
 	if (!vacant) {
 		thread_unlock(hometd);
+		SWITCHER_UNLOCK();
 		return (false);
 	}
 
@@ -422,12 +429,12 @@ colocation_vacate(struct thread *td)
 	memcpy(td->td_frame, &hometrapframe, sizeof(struct trapframe));
 	thread_unlock(hometd);
 
-	/*
-	 * Wake up the other thread, which should return with ERESTART,
-	 * refetch its args from the updated trapframe, and then execute
-	 * whatever syscall we've just entered.
-	 */
+	/* td's thread is now vacant, and the guest's code is home. */
+	tdcap = td->td_scb;
+	colocation_sucap(&tdcap->scb_borrower_td, NULL);
+
 	wakeup(COVACATE_WCHAN(hometd));
+	SWITCHER_UNLOCK();
 
 	/*
 	 * Continue as usual, but calling covacate(2) instead of whatever
@@ -450,15 +457,13 @@ colocation_vacate(struct thread *td)
 #error "what architecture is this?"
 #endif
 
-	tdcap = td->td_scb;
-	colocation_sucap(&tdcap->scb_borrower_td, NULL);
-
 	return (true);
 }
 
 /*
  * Like colocation_vacate(), but sleep briefly before returning false, so that
- * td's retries do not delay the home thread (due to CPU contention).
+ * td's retries do not delay the home thread (due to CPU and switcher_lock
+ * contention).
  */
 bool
 colocation_vacate_or_sleep(struct thread *td)
