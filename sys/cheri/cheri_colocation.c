@@ -87,6 +87,45 @@ void * __capability	switcher_target_sealcap = (void * __capability)-1;
  */
 void * __capability	capfd_sealcap = (void * __capability)-1;
 
+/*
+ * Locking key for struct switchercb, which each architecture defines in
+ * <machine/proc.h>.  The switcher runs in userspace, where it cannot take a
+ * kernel lock.  Instead, each field other than the lock has only one writer at
+ * a time, and its letter defines who that is:
+ *
+ *      c - Constant once setup_scb() has written it.
+ *
+ *      h - Written only by the kernel, in setup_scb() and at thread exit.
+ *
+ *      o - Written only while this SCB's code is in a cocall, a coaccept, or a
+ *          syscall.  The code is in only one of these at a time.  A callee
+ *          writes these fields too, as it replies to the code's cocall.
+ *
+ *      g - Written only on this SCB's home thread.
+ *
+ *      r - Written only by whatever moves this SCB's code: the switcher when
+ *          it switches to that code, or the kernel when it sends that code
+ *          home.
+ *
+ *      l - The callee's spinlock, which several writers share:
+ *
+ *          - A cocall takes it with an atomic store-conditional when it is
+ *            NULL, and releases it if its copy faults.
+ *
+ *          - This SCB's code opens it in coaccept(), and releases it with a
+ *            store that later takers see.
+ *
+ *          - The kernel stores errnos in it.
+ *
+ *          - cocall_slow(2) also takes it, but only from a callee waiting in
+ *            coaccept_slow(2), which sets it to EPROTOTYPE.  A cocall through
+ *            the switcher never takes the lock in that state, and slow calls
+ *            take it one at a time, because each holds switcher_lock.
+ *
+ * setup_scb() initialises every field before any capability to the SCB reaches
+ * userspace, so no other writer can run while it does.
+ */
+
 struct sx		switcher_lock;
 
 #define	SWITCHER_LOCK()		sx_xlock(&switcher_lock)
@@ -375,6 +414,10 @@ colocation_thread_exit(struct thread *td)
 	/*
 	 * Set scb_caller_scb to a special "null" capability, so that cocall(2)
 	 * can see the callee thread is dead.
+	 *
+	 * XXX: this is a plain store into the lock.  This SCB's code may still
+	 * run on another thread, where its coaccept can overwrite ENOLINK, and
+	 * the store can overwrite the capability of a caller that still waits.
 	 */
 	colocation_sucap(&tdcap->scb_caller_scb, errno_cap(ENOLINK));
 
@@ -562,6 +605,12 @@ colocation_vacate(struct thread *td)
 	/* td's thread is now vacant, and the guest's code is home. */
 	tdcap = td->td_scb;
 	colocation_sucap(&tdcap->scb_guest_scb, tdcap);
+
+	/*
+	 * XXX: in a guest's first coaccept(), the guest's lock is already open,
+	 * so a cocall can switch to the guest's code and set its runner field
+	 * before this store overwrites it.
+	 */
 	colocation_sucap(&guestcap->scb_runner_scb, guestcap);
 
 	wakeup(COVACATE_WCHAN(hometd));
