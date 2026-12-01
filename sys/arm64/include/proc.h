@@ -38,11 +38,15 @@
 #include <machine/frame.h>
 
 #ifdef CPU_CHERI
+/*
+ * The letter in each field's comment indicates who may write the field.  The
+ * locking key in sys/cheri/cheri_colocation.c defines the letters.
+ */
 struct switchercb {
 	/*
-	 * SCB of the code that cocalled us.  This also serves as our
-	 * spinlock.  Must be first, as the load-exclusive instructions
-	 * don't take an offset.  It holds one of three things:
+	 * (l) SCB of the code that cocalled us.  This also serves as our
+	 * spinlock.  Must be first, as the load-exclusive instructions don't
+	 * take an offset.  It holds one of three things:
 	 *
 	 *  - NULL: no cocall is in progress, and a cocall can take the lock.
 	 *
@@ -56,39 +60,39 @@ struct switchercb {
 	struct switchercb * __capability	scb_caller_scb;
 
 	/*
-	 * Target: the callee's SCB while we wait in a cocall.
+	 * (o) Target: the callee's SCB while we wait in a cocall.
 	 */
 	struct switchercb * __capability	scb_target_scb;
 
 	/*
-	 * Home thread: the thread that constructed this SCB with cosetup(2), or
-	 * NULL once that thread has exited.
+	 * (h) Home thread: the thread that constructed this SCB with
+	 * cosetup(2), or NULL once that thread has exited.
 	 */
 	struct thread * __capability		scb_home_td;
 
 	/*
-	 * Guest: the SCB of the code running on this SCB's home thread.  When
-	 * the home thread is running its own code, or is vacant, the field
+	 * (g) Guest: the SCB of the code running on this SCB's home thread.
+	 * When the home thread is running its own code, or is vacant, the field
 	 * points to this SCB.
 	 */
 	struct switchercb * __capability	scb_guest_scb;
 
 	/*
-	 * Runner: the SCB of the thread that runs this SCB's code.  When the
-	 * code runs on its home thread, the field points to this SCB.  While
-	 * the code waits in cocall(2) or coaccept(2), the field keeps its last
-	 * value.
+	 * (r) Runner: the SCB of the thread that runs this SCB's code.  When
+	 * the code runs on its home thread, the field points to this SCB.
+	 * While the code waits in cocall(2) or coaccept(2), the field keeps
+	 * its last value.
 	 */
 	struct switchercb * __capability	scb_runner_scb;
 
 	/*
-	 * Copy of switcher_target_sealcap, with which the switcher unseals
+	 * (c) Copy of switcher_target_sealcap, with which the switcher unseals
 	 * cocall targets.
 	 */
 	void * __capability			scb_target_unsealcap;
 
 	/*
-	 * Callee-saved floating-point registers q8-q15.  Note that they sit
+	 * (o) Callee-saved floating-point registers q8-q15.  Note that they sit
 	 * before the fields below because ldr and str have a smaller immediate
 	 * offset range for vector registers.
 	 */
@@ -102,13 +106,13 @@ struct switchercb {
 	__uint128_t				scb_q15;
 
 	/*
-	 * Stack pointer and return address, saved on entry to the switcher.
+	 * (o) Stack pointer and return address, saved on entry to the switcher.
 	 */
 	void * __capability			scb_csp;
 	void * __capability			scb_cra;
 
 	/*
-	 * The outbuf, outlen, inbuf, and inlen arguments of cocall(2) or
+	 * (o) The outbuf, outlen, inbuf, and inlen arguments of cocall(2) or
 	 * coaccept(2).
 	 */
 	const void * __capability		scb_outbuf;
@@ -117,13 +121,13 @@ struct switchercb {
 	size_t					scb_inlen;
 
 	/*
-	 * The cookiep argument of coaccept(2): where a cocall puts the
+	 * (o) The cookiep argument of coaccept(2): where a cocall puts the
 	 * caller's cookie, or NULL.
 	 */
 	void * __capability			scb_cookiep;
 
 	/*
-	 * Callee-saved registers c19-c28.
+	 * (o) Callee-saved registers c19-c28.
 	 */
 	void * __capability			scb_c19;
 	void * __capability			scb_c20;
@@ -137,16 +141,15 @@ struct switchercb {
 	void * __capability			scb_c28;
 
 	/*
-	 * TLS pointer (CTPIDR_EL0).
+	 * (o) TLS pointer (CTPIDR_EL0).
 	 */
 	void * __capability			scb_tls;
 
 	/*
-	 * Floating-point control and status registers (FPCR and FPSR).
+	 * (o) Floating-point control and status registers (FPCR and FPSR).
 	 */
 	void * __capability			scb_fpcr;
 	void * __capability			scb_fpsr;
-
 };
 #endif
 
