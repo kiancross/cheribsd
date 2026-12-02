@@ -35,6 +35,7 @@ __FBSDID("$FreeBSD$");
 
 #include <sys/param.h>
 #include <sys/capsicum.h>
+#include <sys/fail.h>
 #include <sys/file.h>
 #include <sys/filedesc.h>
 #include <sys/kernel.h>
@@ -726,6 +727,9 @@ int
 kern_covacate(struct thread *td)
 {
 	int error;
+
+	KFAIL_POINT_CODE(DEBUG_FP, colocation_covacate_pre_sleep,
+	    /* do nothing */);
 
 	SWITCHER_LOCK();
 	error = msleep(COVACATE_WCHAN(td), &switcher_lock,
