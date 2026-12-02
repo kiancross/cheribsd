@@ -201,6 +201,8 @@ void	colocation_cleanup(struct thread *td);
 void	colocation_guest_home(struct thread *td, struct thread **hometdp);
 void	colocation_thread_exit(struct thread *td);
 void	colocation_vacate(struct thread *td);
+bool	colocation_switcher_onfault(struct thread *td,
+	    struct trapframe *trapframe, int error);
 bool	colocation_pc_in_switcher(struct thread *td,
 	    struct trapframe *trapframe);
 void	colocation_debug_switcher_trap(struct thread *td,

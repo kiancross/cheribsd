@@ -79,10 +79,9 @@
 #include <sys/dtrace_bsd.h>
 #endif
 
-#define	COCALL_OFFSET(x)	((x) - switcher_cocall)
-
 #if !__has_feature(capabilities)
 #define	colocation_debug_switcher_trap(t, f, s)
+#define	colocation_switcher_onfault(t, f, e)	false
 #endif
 
 #ifdef DDB
@@ -112,38 +111,6 @@ static void db_show_frame_td(struct thread *, struct trapframe *);
 #else
 #define db_show_frame_td(t, f)
 #endif
-
-static bool
-colocation_switcher_onfault(struct thread *td, struct trapframe *tf, int error)
-{
-#if __has_feature(capabilities)
-	const struct sysentvec *sv;
-	vm_offset_t addr, offset;
-	int onfault;
-
-	if (!colocation_pc_in_switcher(td, tf))
-		return (false);
-
-	sv = td->td_proc->p_sysent;
-	addr = TRAPF_PC(tf);
-	onfault = -1;
-
-	if (addr >= sv->sv_cocall_base && addr < sv->sv_cocall_base +
-	    szswitcher_cocall) {
-		offset = addr - sv->sv_cocall_base;
-		if (offset >= COCALL_OFFSET(switcher_cocall_copy_start) &&
-		    offset < COCALL_OFFSET(switcher_cocall_copy_end))
-			onfault = COCALL_OFFSET(switcher_cocall_copy_onfault);
-	}
-
-	if (onfault != -1) {
-		tf->tf_sepc = tf->tf_sepc - offset + onfault;
-		tf->tf_a[0] = error;
-		return (true);
-	}
-#endif
-	return (false);
-}
 
 static __inline void
 call_trapsignal(struct thread *td, int sig, int code, uintcap_t addr,
