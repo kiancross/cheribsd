@@ -167,26 +167,23 @@ SWITCHER_ENTRY(switcher_cocall)
 	b	.Lreturn
 
 SWITCHER_LABEL(switcher_cocall_copy_onfault)
-	/* Assumes x0 holds errno and that 'c29' points to caller's scb. */
+	/*
+	 * The kernel resumes here, with an errno in x0, when the copy loop
+	 * faults on a bad buffer.  c29 still points to the caller's SCB.
+	 */
 
-	/* Clear state in the callee's scb. */
+	/*
+	 * Release the callee's lock, but leave this cocall's cookie and partial
+	 * copy.  They are the callee's memory, and mean nothing to it until a
+	 * cocall succeeds and writes them again.
+	 */
 	ldr	c9, SCB_TARGET_SCB(c29)
-	ldr	c10, SCB_COOKIEP(c9)
-	cbz	x10, .Lonfault_cookie_done
-	str	czr, [c10]
-.Lonfault_cookie_done:
 	stlr	czr, SCB_CALLER_SCB(c9)
 
 	/* Clear state in the caller's scb. */
 	str	czr, SCB_TARGET_SCB(c29)
 
-	ldr	c8, SCB_CSP(c29)
-	mov	csp, c8
-	ldr	clr, SCB_CRA(c29)
-
-	// XXX: I have no idea how to get here.
-	brk	42
-
+	SWITCHER_SET_ERROR_FLAG
 	b	.Lreturn
 
 END(switcher_cocall)

@@ -90,6 +90,7 @@ SYSCTL_INT(_machdep, OID_AUTO, log_user_cheri_exceptions, CTLFLAG_RWTUN,
 
 #if !__has_feature(capabilities)
 #define	colocation_debug_switcher_trap(t, f, s)
+#define	colocation_switcher_onfault(t, f, e)	false
 #endif
 
 /* Called from exception.S */
@@ -358,6 +359,10 @@ cap_abort(struct thread *td, struct trapframe *frame, uint64_t esr,
 	}
 
 	colocation_debug_switcher_trap(td, frame, "cap abort");
+	if (colocation_switcher_onfault(td, frame, EPROT)) {
+		userret(td, frame);
+		return;
+	}
 
 	/*
 	 * User accesses to invalid addresses in a compat64 process
@@ -531,9 +536,10 @@ data_abort(struct thread *td, struct trapframe *frame, uint64_t esr,
 bad_far:
 		if (lower) {
 			colocation_debug_switcher_trap(td, frame, "data abort");
-			call_trapsignal(td, sig, ucode,
-			    (void * __capability)(uintcap_t)far,
-			    ESR_ELx_EXCEPTION(esr));
+			if (!colocation_switcher_onfault(td, frame, EFAULT))
+				call_trapsignal(td, sig, ucode,
+				    (void * __capability)(uintcap_t)far,
+				    ESR_ELx_EXCEPTION(esr));
 		} else {
 			if (td->td_intr_nesting_level == 0 &&
 			    pcb->pcb_onfault != 0) {

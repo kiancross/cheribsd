@@ -59,6 +59,7 @@ __FBSDID("$FreeBSD$");
 #include <vm/vm_pageout.h>
 #include <vm/vm_map.h>
 
+#include <machine/md_var.h>
 #include <machine/pcb.h>
 
 #ifdef DDB
@@ -433,6 +434,41 @@ colocation_debug_switcher_trap(struct thread *td, struct trapframe *trapframe,
 	if (kdb_on_switcher_trap)
 		kdb_enter(KDB_WHY_CHERI, msg);
 #endif
+}
+
+#define	COCALL_OFFSET(x)	((x) - switcher_cocall)
+
+/*
+ * A fault in the cocall switcher's copy loop comes from a bad buffer.  Resume
+ * at switcher_cocall_copy_onfault, which backs out of the cocall and fails it
+ * with error.
+ */
+bool
+colocation_switcher_onfault(struct thread *td, struct trapframe *trapframe,
+    int error)
+{
+	const struct sysentvec *sv;
+	vm_offset_t addr, offset;
+
+	if (!colocation_pc_in_switcher(td, trapframe))
+		return (false);
+
+	sv = td->td_proc->p_sysent;
+	addr = TRAPF_PC(trapframe);
+	if (addr < sv->sv_cocall_base ||
+	    addr >= sv->sv_cocall_base + sv->sv_cocall_len)
+		return (false);
+
+	offset = addr - sv->sv_cocall_base;
+	if (offset < COCALL_OFFSET(switcher_cocall_copy_start) ||
+	    offset >= COCALL_OFFSET(switcher_cocall_copy_end))
+		return (false);
+
+	/* The PC is the user's PCC: keep it and move only its address. */
+	TRAPF_PC(trapframe) = TRAPF_PC(trapframe) - offset +
+	    COCALL_OFFSET(switcher_cocall_copy_onfault);
+	TRAPF_RETVAL(trapframe) = error;
+	return (true);
 }
 
 /*
