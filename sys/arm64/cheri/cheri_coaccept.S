@@ -120,12 +120,8 @@ SWITCHER_ENTRY(switcher_coaccept)
 	mov	x8, SYS_covacate
 	svc	#0
 
-	/*
-	 * Returned from covacate(2).
-	 *
-	 * XXX: Wait for the spinlock to be released.
-	 */
-	b	.Lreturn
+	/* Not reached: covacate(2) does not return. */
+	udf	#0
 
 .Lhave_caller:
 	/*
@@ -168,7 +164,7 @@ SWITCHER_ENTRY(switcher_coaccept)
 	mov	x0, 0
 	adds	x0, x0, x0
 	mov	x0, x14
-.Lreturn:
+
 	SWITCHER_RETURN
 END(switcher_coaccept)
 

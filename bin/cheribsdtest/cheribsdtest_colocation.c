@@ -2398,10 +2398,7 @@ CHERIBSDTEST(colocation_signal_after_swap,
     "Check that a callee's syscall still runs when a signal to the callee "
     "arrives while the syscall is being sent to its home thread",
     .ct_child_func = signal_after_swap_callee,
-    .ct_check_skip = skip_without_root,
-    .ct_xfail_reason =
-	"If a signal ends the callee's sleep in covacate(2) after the "
-	"trapframe swap, the callee's syscall fails with EINTR without running")
+    .ct_check_skip = skip_without_root)
 {
 	void *target;
 	intcap_t buf = 0;
