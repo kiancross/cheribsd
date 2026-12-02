@@ -500,36 +500,27 @@ colocation_send_pcb_state_home(struct thread *runnertd, struct thread *hometd,
 }
 
 /*
- * Called from trap(), through colocation_vacate_or_sleep(), on each syscall.
- * A syscall made by a guest on td's thread must run on the guest's home
- * thread, as the guest's process.  The home thread waits in covacate(2) for
- * the guest's code, so send the code home by swapping the two threads'
- * trapframes.  After the swap, the home thread's trapframe holds the guest's
- * syscall, and td's trapframe holds the home thread's call to covacate(2).  The
- * home thread then wakes and runs the syscall, and td enters covacate(2) to
- * wait for its own process's code.  The guest's syscall can be covacate(2)
- * itself, which the switcher issues when the guest makes its first coaccept().
+ * Send the code of td's guest home, so that the syscall the guest is making
+ * runs on its home thread.  guestcap points to the guest's SCB, and scb is a
+ * copy of td's SCB.  The home thread waits in covacate(2) for the guest's code,
+ * so swap the two threads' trapframes.  After the swap, the home thread's
+ * trapframe holds the guest's syscall, and td's trapframe holds the home
+ * thread's call to covacate(2).  The home thread then wakes and runs the
+ * syscall, and td enters covacate(2) to wait for its own process's code.  The
+ * guest's syscall can be covacate(2) itself, which the switcher issues when the
+ * guest makes its first coaccept().
  *
  * Return false, without swapping, if the home thread is not asleep in
  * covacate(2).
  */
 static bool
-colocation_vacate(struct thread *td)
+colocation_send_guest_home(struct thread *td, const struct switchercb *scb,
+    struct switchercb * __capability guestcap)
 {
-	struct switchercb scb;
-	struct switchercb * __capability guestcap, * __capability tdcap;
+	struct switchercb * __capability tdcap;
 	struct thread *hometd;
 	struct trapframe hometrapframe;
 	bool vacant;
-
-	if (!colocation_fetch_scb(td, &scb))
-		return (true);
-
-	guestcap = colocation_guest_cap(td, &scb);
-	if (guestcap == NULL) {
-		/* td hosts no guest. */
-		return (true);
-	}
 
 	/*
 	 * Hold switcher_lock, the interlock of covacate(2)'s sleep, so that
@@ -545,8 +536,9 @@ colocation_vacate(struct thread *td)
 		return (false);
 	}
 
-	KASSERT(td == (__cheri_fromcap struct thread *)scb.scb_home_td,
-	    ("%s: td %p != scb_home_td %p\n", __func__, td, (__cheri_fromcap struct thread *)scb.scb_home_td));
+	KASSERT(td == (__cheri_fromcap struct thread *)scb->scb_home_td,
+	    ("%s: td %p != scb_home_td %p\n", __func__, td,
+	    (__cheri_fromcap struct thread *)scb->scb_home_td));
 
 	COLOCATION_DEBUG("vacating td %p, pid %d (%s), switchercb %lp, "
 	    "to td %p, pid %d (%s), switchercb %lp",
@@ -595,7 +587,7 @@ colocation_vacate(struct thread *td)
 		return (false);
 	}
 
-	colocation_send_pcb_state_home(td, hometd, &scb);
+	colocation_send_pcb_state_home(td, hometd, scb);
 
 	memcpy(&hometrapframe, hometd->td_frame, sizeof(struct trapframe));
 	memcpy(hometd->td_frame, td->td_frame, sizeof(struct trapframe));
@@ -641,6 +633,30 @@ colocation_vacate(struct thread *td)
 #endif
 
 	return (true);
+}
+
+/*
+ * Called from trap(), through colocation_vacate_or_sleep(), on each syscall.
+ * A syscall made by a guest on td's thread must run on the guest's home
+ * thread, as the guest's process, so send the guest's code home.  Return false
+ * if the home thread is not asleep in covacate(2).
+ */
+static bool
+colocation_vacate(struct thread *td)
+{
+	struct switchercb scb;
+	struct switchercb * __capability guestcap;
+
+	if (!colocation_fetch_scb(td, &scb))
+		return (true);
+
+	guestcap = colocation_guest_cap(td, &scb);
+	if (guestcap == NULL) {
+		/* td hosts no guest. */
+		return (true);
+	}
+
+	return (colocation_send_guest_home(td, &scb, guestcap));
 }
 
 /*
