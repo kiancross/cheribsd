@@ -234,7 +234,7 @@ main(int argc, char **argv)
 	argc -= optind;
 	argv += optind;
 
-	if (argc < 1 || chosen >= 0 || name != NULL | filename != NULL)
+	if (argc < 1 || chosen >= 0 || name != NULL || filename != NULL)
 		usage();
 
 	enable_opportunistic_colocation();
