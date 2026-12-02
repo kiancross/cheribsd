@@ -67,11 +67,16 @@ struct switchercb {
 	struct thread * __capability		scb_home_td;
 
 	/*
-	 * Thread owning the context we're lending our thread to.  When
-	 * calling cocall(), this will be the callee thread.  NULL when
-	 * not lending.
+	 * Guest: the SCB of the code running on this SCB's home thread.  When
+	 * the home thread is running its own code, or is vacant, the field is
+	 * NULL.
+	 *
+	 * XXX: this field can be set in the wrong SCB.  A cocall sets it in the
+	 * caller's SCB, and a reply in the callee's.  But if the caller's or
+	 * callee's code is a guest on another process's thread, it belongs in
+	 * that thread's SCB instead.
 	 */
-	struct thread * __capability		scb_borrower_td;
+	struct switchercb * __capability	scb_guest_scb;
 
 	/*
 	 * Copy of switcher_target_sealcap, with which the switcher unseals

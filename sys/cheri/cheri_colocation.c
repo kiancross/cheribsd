@@ -153,6 +153,19 @@ colocation_copyin_scb(const struct switchercb * __capability scbcap,
 	    __func__, scbcap, error));
 }
 
+/*
+ * Return the home thread of the SCB that scbcap points to, or NULL if that
+ * thread has exited.
+ */
+static struct thread *
+colocation_scb_home_td(const struct switchercb * __capability scbcap)
+{
+	struct switchercb scb;
+
+	colocation_copyin_scb(scbcap, &scb);
+	return ((__cheri_fromcap struct thread *)scb.scb_home_td);
+}
+
 static bool
 colocation_fetch_scb(struct thread *td, struct switchercb *scbp)
 {
@@ -265,6 +278,15 @@ errno_cap(int error)
 	return (cheri_capability_build_user_rwx_unchecked(0, 0, 0, error));
 }
 
+/*
+ * Return the home thread of td's guest.  Return NULL if td has no guest or
+ * the guest's home thread has exited.
+ *
+ * XXX: a guest's home thread can exit while the guest's code runs on td,
+ * because nothing yet sends that code home first.  Until something does, the
+ * NULL lets ast_sig() deliver td's signals and trapsignal() send faults to
+ * td's process.
+ */
 struct thread *
 colocation_guest_home(struct thread *td)
 {
@@ -273,7 +295,10 @@ colocation_guest_home(struct thread *td)
 	if (!colocation_fetch_scb(td, &scb))
 		return (NULL);
 
-	return ((__cheri_fromcap struct thread *)scb.scb_borrower_td);
+	if (scb.scb_guest_scb == NULL)
+		return (NULL);
+
+	return (colocation_scb_home_td(scb.scb_guest_scb));
 }
 
 void
@@ -316,7 +341,7 @@ colocation_thread_exit(struct thread *td)
 	colocation_sucap(&tdcap->scb_caller_scb, errno_cap(ENOLINK));
 
 	colocation_sucap(&tdcap->scb_home_td, NULL);
-	colocation_sucap(&tdcap->scb_borrower_td, NULL);
+	colocation_sucap(&tdcap->scb_guest_scb, NULL);
 
 	td->td_scb = NULL;
 }
@@ -415,18 +440,22 @@ colocation_vacate(struct thread *td)
 	struct trapframe hometrapframe;
 	bool vacant;
 
-	if (!colocation_fetch_scb(td, &scb) || scb.scb_borrower_td == NULL) {
+	if (!colocation_fetch_scb(td, &scb) || scb.scb_guest_scb == NULL) {
 		/* td hosts no guest. */
 		return (true);
 	}
 
 	/*
 	 * Hold switcher_lock, the interlock of covacate(2)'s sleep, so that
-	 * hometd sees the swap and the clear of td's record as one step, even
-	 * if a signal wakes it.
+	 * hometd sees the swap and the clear of td's guest field as one step,
+	 * even if a signal wakes it.
 	 */
 	SWITCHER_LOCK();
-	hometd = (__cheri_fromcap struct thread *)scb.scb_borrower_td;
+	hometd = colocation_scb_home_td(scb.scb_guest_scb);
+
+	/* XXX: a guest's home thread can exit while its code runs on td. */
+	KASSERT(hometd != NULL,
+	    ("%s: the guest's home thread has exited\n", __func__));
 
 #if   defined(__riscv)
 	KASSERT(td->td_frame->tf_t[0] != SYS_covacate,
@@ -476,6 +505,11 @@ colocation_vacate(struct thread *td)
 	 *
 	 * Holding hometd's thread lock stops anything from waking hometd
 	 * between this check and the end of the swap.
+	 *
+	 * The home thread can exit after hometd is read, and a new thread,
+	 * perhaps in another process, can then reuse its structure.  The new
+	 * thread cannot pass this check: to sleep in covacate(2) it must take
+	 * switcher_lock, which td has held since before the read.
 	 */
 	thread_lock(hometd);
 	vacant = TD_IS_SLEEPING(hometd) &&
@@ -483,7 +517,7 @@ colocation_vacate(struct thread *td)
 
 	/*
 	 * XXX: if hometd hosts a guest, td retries for as long as that guest
-	 * stays.  If hometd has exited, td retries for ever.
+	 * stays.
 	 */
 	if (!vacant) {
 		thread_unlock(hometd);
@@ -500,7 +534,7 @@ colocation_vacate(struct thread *td)
 
 	/* td's thread is now vacant, and the guest's code is home. */
 	tdcap = td->td_scb;
-	colocation_sucap(&tdcap->scb_borrower_td, NULL);
+	colocation_sucap(&tdcap->scb_guest_scb, NULL);
 
 	wakeup(COVACATE_WCHAN(hometd));
 	SWITCHER_UNLOCK();
@@ -1286,7 +1320,7 @@ db_print_scb(struct thread *td, struct switchercb *scbp)
 	}
 	db_print_cap(td, "    scb_target_scb:       ", scbp->scb_target_scb);
 	db_print_cap(td, "    scb_home_td:          ", scbp->scb_home_td);
-	db_print_cap(td, "    scb_borrower_td:      ", scbp->scb_borrower_td);
+	db_print_cap(td, "    scb_guest_scb:        ", scbp->scb_guest_scb);
 	db_print_cap(td, "    scb_target_unsealcap: ",
 	    scbp->scb_target_unsealcap);
 	db_print_cap(td, "    scb_csp:              ", scbp->scb_csp);
@@ -1392,7 +1426,7 @@ DB_SHOW_COMMAND(scb, db_show_scb)
 		    td->td_scb, td, p->p_pid, p->p_comm, db_get_stack_pid(td));
 		db_print_td_scb(td);
 
-		hometd = (__cheri_fromcap struct thread *)scb.scb_borrower_td;
+		hometd = colocation_guest_home(td);
 		shown_hometd = false;
 
 		have_scb = colocation_fetch_caller_scb(td, &scb);
