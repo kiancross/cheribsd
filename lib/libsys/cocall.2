@@ -127,16 +127,16 @@ argument is not a capability from
 or
 .Xr coregister 2 .
 .It Bq Er EFAULT
-The
-.Fa inbuf
-or
+The memory that
 .Fa outbuf
-arguments point outside the process's allocated address space,
-or the
-.Fa inlen
-or
-.Fa outlen
-reach beyond the allocated memory.
+points to cannot be read, or the callee's input buffer cannot be
+written, because it is not mapped or its protection forbids the access.
+.It Bq Er EPROT
+The
+.Fa outbuf
+argument or the callee's input buffer is not a valid capability, lacks
+the permission for the copy, or has bounds smaller than the length
+copied.
 .El
 .Sh EXAMPLES
 Basic usage example:

@@ -206,7 +206,10 @@ SWITCHER_ENTRY(switcher_cocall)
 	b	.Lreturn
 
 SWITCHER_LABEL(switcher_cocall_copy_onfault)
-	/* Assumes x0 holds errno and that 'c29' points to caller's scb. */
+	/*
+	 * The kernel resumes here, with an errno in x0, when the copy loop
+	 * faults on a bad buffer.  Back out of the cocall.
+	 */
 
 	/* Clear state in the callee's scb. */
 	ldr	c9, SCB_TARGET_SCB(c29)
@@ -220,13 +223,20 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 	str	czr, SCB_BORROWER_TD(c29)
 	str	czr, SCB_TARGET_SCB(c29)
 
-	ldr	c8, SCB_CSP(c29)
-	mov	csp, c8
-	ldr	clr, SCB_CRA(c29)
+	/*
+	 * XXX: if the callee's scb_borrower_td was set, the switcher cleared it
+	 * before the copy, and nothing here restores it.  Say A's code runs on
+	 * B's thread and cocalls B: A's next syscall then runs as B.
+	 */
 
-	// XXX: I have no idea how to get here.
-	brk	42
+	/*
+	 * Give the caller back the context that the switcher replaced with the
+	 * callee's.
+	 */
+	SWITCHER_RESTORE c29
 
+	/* Set the carry flag, so that the libc stub returns the error. */
+	subs	x0, x0, #0
 	b	.Lreturn
 
 END(switcher_cocall)
