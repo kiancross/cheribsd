@@ -40,6 +40,7 @@
 
 #include <sys/param.h>
 #include <sys/cpuset.h>
+#include <sys/mman.h>
 #include <sys/procdesc.h>
 #include <sys/queue.h>
 #include <sys/socket.h>
@@ -787,6 +788,101 @@ CHERIBSDTEST(colocation_zero_length,
 	cocall_or_fail(target, &buf, sizeof(buf), &buf, 0);
 	if (buf != ZERO_LENGTH_CALLER_MARKER)
 		cheribsdtest_failure_errx("a zero-length reply changed buf");
+
+	cheribsdtest_success();
+}
+
+#define	COLOCATION_BAD_BUFFER_SERVICE	"colocation_bad_buffer"
+
+static void __dead2
+bad_buffer_callee(void)
+{
+	intcap_t buf = 0;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_BAD_BUFFER_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/* Reply to the good cocall, the only one that reaches the callee. */
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "second coaccept returned");
+}
+
+static void
+bad_buffer_cocall(void *target, void *bad, const char *what, int want)
+{
+	intcap_t buf = 0;
+
+	if (cocall(target, bad, sizeof(buf), &buf, sizeof(buf)) != -1)
+		cheribsdtest_failure_errx("cocall from %s buffer succeeded",
+		    what);
+
+	if (errno != want)
+		cheribsdtest_failure_errx("cocall from %s buffer failed with "
+		    "errno %d, want %d", what, errno, want);
+}
+
+#ifdef __aarch64__
+#define	XFAIL_ARM64_COPY_FAULT						\
+	"On arm64, a fault in the cocall switcher's copy loop does "	\
+	"not fail the cocall"
+
+/* XXX: the test times out, and the caller then cannot be killed. */
+#define	SKIP_ARM64_COPY_FAULT	skip_known_panic
+#else
+#define	XFAIL_ARM64_COPY_FAULT	NULL
+#define	SKIP_ARM64_COPY_FAULT	NULL
+#endif
+
+CHERIBSDTEST(colocation_cocall_bad_buffer,
+    "Check that a cocall with an output buffer that the caller cannot read "
+    "fails with EFAULT or EPROT and leaves the callee usable",
+    .ct_child_func = bad_buffer_callee,
+    .ct_check_skip = SKIP_ARM64_COPY_FAULT,
+    .ct_xfail_reason = XFAIL_ARM64_COPY_FAULT)
+{
+	void *target;
+	intcap_t buf = 0;
+	char *page;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_BAD_BUFFER_SERVICE, pid);
+
+	page = mmap(NULL, getpagesize(), PROT_READ | PROT_WRITE, MAP_ANON,
+	    -1, 0);
+	if (page == MAP_FAILED)
+		cheribsdtest_failure_err("mmap");
+
+	/*
+	 * mmap() with PROT_NONE would return a capability with no read
+	 * permission, so the copy would fail with EPROT instead of a page
+	 * fault's EFAULT.
+	 */
+	if (mprotect(page, getpagesize(), PROT_NONE) != 0)
+		cheribsdtest_failure_err("mprotect");
+
+	bad_buffer_cocall(target, page, "an inaccessible", EFAULT);
+	bad_buffer_cocall(target, cheri_cleartag(&buf), "an untagged", EPROT);
+
+	/*
+	 * Check that the failed cocalls above released the callee's lock:
+	 * otherwise this cocall never returns.
+	 */
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
 
 	cheribsdtest_success();
 }
@@ -3058,6 +3154,27 @@ check_switcher_regset(const struct switcher_regset *want,
 	    across);
 }
 
+/*
+ * The switcher returns EAGAIN until the callee waits in its first coaccept.
+ * Retry, as libc's cocall() does.
+ */
+static ssize_t
+enter_switcher_until_ready(void *code, void *data, void *target,
+    const struct switcher_regset *markers, struct switcher_regset *values)
+{
+	ssize_t ret;
+
+	for (;;) {
+		ret = enter_switcher_with_markers(code, data, target, markers,
+		    values);
+
+		if (ret != -EAGAIN)
+			return (ret);
+
+		usleep(1000);
+	}
+}
+
 CHERIBSDTEST(colocation_switcher_cocall_direct,
     "Check that the switcher keeps a caller's c19-c28, q8-q15, FPCR, FPSR "
     "and CTPIDR_EL0 across a cocall, with no C frame that could restore a "
@@ -3092,19 +3209,8 @@ CHERIBSDTEST(colocation_switcher_cocall_direct,
 
 		build_switcher_regset_markers(&markers, marker_bytes);
 
-		/*
-		 * The switcher returns EAGAIN until the worker waits in its
-		 * first coaccept.  Retry, as libc's cocall() does.
-		 */
-		for (;;) {
-			ret = enter_switcher_with_markers(cocall_code,
-			    cocall_data, target, &markers, &values);
-
-			if (ret != -EAGAIN)
-				break;
-
-			usleep(1000);
-		}
+		ret = enter_switcher_until_ready(cocall_code, cocall_data,
+		    target, &markers, &values);
 
 		if (ret < 0)
 			cheribsdtest_failure_errc((int)-ret,
@@ -3114,6 +3220,77 @@ CHERIBSDTEST(colocation_switcher_cocall_direct,
 
 		cheribsdtest_success();
 	}
+}
+
+#define	COLOCATION_SWITCHER_FAULT_SERVICE	"colocation_switcher_fault"
+
+/*
+ * The callee waits with an untagged capability as its input buffer, so a
+ * cocall's copy faults when it stores to that buffer.  The test cannot give the
+ * cocall a bad output buffer instead, because enter_switcher_with_markers()
+ * sends from its own stack.
+ */
+static void __dead2
+colocation_switcher_cocall_fault_callee(void)
+{
+	intcap_t buf = 0;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_SWITCHER_FAULT_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	if (coaccept(NULL, NULL, 0, cheri_cleartag(&buf), sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "coaccept returned");
+}
+
+CHERIBSDTEST(colocation_switcher_cocall_fault,
+    "Check that a cocall whose copy faults gives the caller back its "
+    "c19-c28, q8-q15, FPCR, FPSR, and CTPIDR_EL0",
+    .ct_child_func = colocation_switcher_cocall_fault_callee,
+    .ct_check_skip = SKIP_ARM64_COPY_FAULT,
+    .ct_xfail_reason = XFAIL_ARM64_COPY_FAULT)
+{
+	void *target;
+	void *cocall_code;
+	void *cocall_data;
+	struct switcher_regset markers;
+	struct switcher_regset values;
+	char marker_bytes[SWITCHER_MARKER_BYTE_COUNT];
+	ssize_t ret;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_SWITCHER_FAULT_SERVICE, pid);
+
+	if (_cosetup(COSETUP_COCALL, &cocall_code, &cocall_data) != 0)
+		cheribsdtest_failure_err("_cosetup");
+
+	build_switcher_regset_markers(&markers, marker_bytes);
+
+	ret = enter_switcher_until_ready(cocall_code, cocall_data, target,
+	    &markers, &values);
+
+	/*
+	 * EPROT shows that the copy faulted.  The switcher loads the callee's
+	 * registers before the copy, so the fault must put the caller's back.
+	 */
+	if (ret != -EPROT)
+		cheribsdtest_failure_errx("cocall returned %zd, want %d", ret,
+		    -EPROT);
+
+	check_switcher_regset(&markers, &values, "a faulting cocall");
+
+	cheribsdtest_success();
 }
 
 /*
