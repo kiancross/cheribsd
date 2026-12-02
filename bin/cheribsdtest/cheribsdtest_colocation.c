@@ -1343,7 +1343,11 @@ CHERIBSDTEST(colocation_served_incumbent_vacate,
     "the first caller's next syscall runs on its own thread as itself "
     "(multi-client cocall)",
     .ct_child_func = colocation_served_incumbent_child,
-    /* XXX: the test times out, and B then cannot be killed. */
+    /*
+     * XXX: a process can exit while its code runs on another process's
+     * thread.  That code can then no longer be sent home, so a syscall from
+     * it panics the kernel.
+     */
     .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
 	"Multi-client cocall is not yet supported: a second caller's cocall "
@@ -1436,9 +1440,9 @@ CHERIBSDTEST(colocation_pending_callee_vacate,
     "(multi-client cocall)",
     .ct_child_func = colocation_pending_callee_child,
     /*
-     * XXX: the check fails with a wrong pid, and the failing test leaves
-     * the incumbent hosted on TB.  A later SIGKILL to the incumbent hits a
-     * separate bug that hangs or panics the kernel.
+     * XXX: a process can exit while its code runs on another process's
+     * thread.  That code can then no longer be sent home, so a syscall from
+     * it panics the kernel.
      */
     .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
@@ -1825,7 +1829,11 @@ CHERIBSDTEST(colocation_nested_incumbent_vacate,
     "callee's syscall and the first caller's next syscall each run as their "
     "own process (multi-client cocall)",
     .ct_child_func = colocation_nested_incumbent_child,
-    /* XXX: the test can time out, and B then cannot be killed. */
+    /*
+     * XXX: a process can exit while its code runs on another process's
+     * thread.  That code can then no longer be sent home, so a syscall from
+     * it panics the kernel.
+     */
     .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
 	"Multi-client cocall is not yet supported: a second caller's cocall "
@@ -1983,9 +1991,9 @@ CHERIBSDTEST(colocation_signal_while_hosted,
     "thread hosting it, and that the handler runs as the hosted process",
     .ct_child_func = colocation_signal_while_hosted_child,
     /*
-     * XXX: when A exits, the kernel unmaps its memory, and B's thread,
-     * which may still run A's code, then faults; the teardown can hang or
-     * panic the kernel.
+     * XXX: a process can exit while its code runs on another process's
+     * thread.  That code can then no longer be sent home, so a syscall from
+     * it panics the kernel.
      */
     .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
@@ -2078,11 +2086,6 @@ CHERIBSDTEST(colocation_callee_killed_while_hosted,
     "Check that a caller gets ENOLINK from its cocall when its callee is "
     "killed while hosted",
     .ct_child_func = colocation_killed_while_hosted_child,
-    /*
-     * XXX: A's record still names B's exited thread, so SIGKILL cannot end
-     * A, and the fault of B's code on TA can panic the kernel.
-     */
-    .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
 	"Killing a hosted callee does not stop its code on its caller's "
 	"thread, which faults once the callee's memory is unmapped")
