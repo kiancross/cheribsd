@@ -309,7 +309,7 @@ colocation_thread_exit(struct thread *td)
 		LIST_FOREACH_SAFE(con, &vmspace->vm_conames, c_next, con_temp) {
 			if (con->c_value == target) {
 				LIST_REMOVE(con, c_next);
-				free(con, M_TEMP);
+				coname_free(con);
 			}
 		}
 

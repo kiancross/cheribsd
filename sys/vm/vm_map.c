@@ -445,6 +445,14 @@ vmspace_container_reset(struct proc *p)
 }
 #endif
 
+void
+coname_free(struct coname *con)
+{
+
+	free(con->c_name, M_TEMP);
+	free(con, M_TEMP);
+}
+
 static inline void
 vmspace_dofree(struct vmspace *vm)
 {
@@ -466,8 +474,7 @@ vmspace_dofree(struct vmspace *vm)
 	(void)vm_map_clear(&vm->vm_map);
 
 	LIST_FOREACH_SAFE(con, &vm->vm_conames, c_next, next) {
-		free(con->c_name, M_TEMP);
-		free(con, M_TEMP);
+		coname_free(con);
 	}
 
 	pmap_release(vmspace_pmap(vm));

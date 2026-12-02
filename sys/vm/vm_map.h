@@ -353,6 +353,8 @@ struct coname {
 	void * __capability	c_value;
 };
 
+void	coname_free(struct coname *con);
+
 #endif	/* KLD_MODULE */
 #ifdef __CHERI_PURE_CAPABILITY__
 static __inline vm_pointer_t
