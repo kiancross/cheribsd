@@ -126,12 +126,12 @@ SWITCHER_ENTRY(switcher_cocall)
 	cbnz	w11, .Ltake_lock
 
 	/*
-	 * If scb_borrower_td in the callee's scb is NULL, then
+	 * If scb_guest_scb in the callee's scb is NULL, then
 	 * the current thread is the caller thread and is going
-	 * to borrow the callee thread.  Set scb_borrower_td in
-	 * the caller's scb to the callee thread.  However, if
-	 * scb_borrower_td is not NULL, then the callee's thread
-	 * is returning to the callee and scb_borrower_thread
+	 * to borrow the callee thread.  Set scb_guest_scb in
+	 * the caller's scb to the callee's SCB.  However, if
+	 * scb_guest_scb is not NULL, then the callee's thread
+	 * is returning to the callee and scb_guest_scb
 	 * needs to be set to NULL in the callee's scb.
 	 *
 	 * XXX: The non-NULL branch assumes that the callee's
@@ -145,19 +145,18 @@ SWITCHER_ENTRY(switcher_cocall)
 	 *  - Before the reply, the syscall runs as B.  See
 	 *    cheribsdtest colocation_pending_incumbent_vacate.
 	 *
-	 *  - After the reply, B's record names C's thread, which is
+	 *  - After the reply, B's record names C, whose thread is
 	 *    not waiting in covacate(2), so colocation_vacate()
 	 *    returns false and trap() restarts the syscall until
 	 *    C's thread sleeps in covacate(2).  See cheribsdtest
 	 *    colocation_served_incumbent_vacate.
 	 */
-	ldr	x9, SCB_BORROWER_TD(c8)
+	ldr	x9, SCB_GUEST_SCB(c8)
 	cbnz	x9, 5f
-	ldr	c12, SCB_HOME_TD(c8)
-	str	c12, SCB_BORROWER_TD(c29)
+	str	c8, SCB_GUEST_SCB(c29)
 	b	6f
 5:
-	str	xzr, SCB_BORROWER_TD(c8)
+	str	xzr, SCB_GUEST_SCB(c8)
 6:
 
 	/*
@@ -224,11 +223,11 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 	stlr	czr, SCB_CALLER_SCB(c9)
 
 	/* Clear state in the caller's scb. */
-	str	czr, SCB_BORROWER_TD(c29)
+	str	czr, SCB_GUEST_SCB(c29)
 	str	czr, SCB_TARGET_SCB(c29)
 
 	/*
-	 * XXX: if the callee's scb_borrower_td was set, the switcher cleared it
+	 * XXX: if the callee's scb_guest_scb was set, the switcher cleared it
 	 * before the copy, and nothing here restores it.  Say A's code runs on
 	 * B's thread and cocalls B: A's next syscall then runs as B.
 	 */

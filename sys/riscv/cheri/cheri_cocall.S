@@ -95,12 +95,12 @@ SWITCHER_ENTRY(switcher_cocall)
 	bnez	t3, .Ltake_lock
 
 	/*
-	 * If scb_borrower_td in the callee's scb is NULL, then
+	 * If scb_guest_scb in the callee's scb is NULL, then
 	 * the current thread is the caller thread and is going
-	 * to borrow the callee thread.  Set scb_borrower_td in
-	 * the caller's scb to the callee thread.  However, if
-	 * scb_borrower_td is not NULL, then the callee's thread
-	 * is returning to the callee and scb_borrower_thread
+	 * to borrow the callee thread.  Set scb_guest_scb in
+	 * the caller's scb to the callee's SCB.  However, if
+	 * scb_guest_scb is not NULL, then the callee's thread
+	 * is returning to the callee and scb_guest_scb
 	 * needs to be set to NULL in the callee's scb.
 	 *
 	 * XXX: The non-NULL branch assumes that the callee's
@@ -114,19 +114,18 @@ SWITCHER_ENTRY(switcher_cocall)
 	 *  - Before the reply, the syscall runs as B.  See
 	 *    cheribsdtest colocation_pending_incumbent_vacate.
 	 *
-	 *  - After the reply, B's record names C's thread, which is
+	 *  - After the reply, B's record names C, whose thread is
 	 *    not waiting in covacate(2), so colocation_vacate()
 	 *    returns false and trap() restarts the syscall until
 	 *    C's thread sleeps in covacate(2).  See cheribsdtest
 	 *    colocation_served_incumbent_vacate.
 	 */
-	clc	ct1, SCB_BORROWER_TD(callee)
+	clc	ct1, SCB_GUEST_SCB(callee)
 	bnez	t1, 5f
-	clc	ct4, SCB_HOME_TD(callee)
-	csc	ct4, SCB_BORROWER_TD(caller)
+	csc	callee, SCB_GUEST_SCB(caller)
 	j	6f
 5:
-	csd	zero, SCB_BORROWER_TD(callee)
+	csd	zero, SCB_GUEST_SCB(callee)
 6:
 
 	/*
@@ -188,7 +187,7 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 	csc	cnull, SCB_CALLER_SCB(ct1)
 
 	/* Clear state in the caller's scb. */
-	csd	zero, SCB_BORROWER_TD(caller)
+	csd	zero, SCB_GUEST_SCB(caller)
 	csc	cnull, SCB_TARGET_SCB(caller)
 
 	SWITCHER_RESTORE caller

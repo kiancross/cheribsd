@@ -101,21 +101,20 @@ SWITCHER_ENTRY(switcher_coaccept)
 
 .Lhave_caller:
 	/*
-	 * If scb_borrower_td in the caller's scb is NULL, then
+	 * If scb_guest_scb in the caller's scb is NULL, then
 	 * the current thread is the callee thread and is going
-	 * to borrow the caller thread.  Set scb_borrower_td in
-	 * the callee's scb to the caller thread.  However, if
-	 * scb_borrower_td is not NULL, then the caller's thread
-	 * is returning to the caller and scb_borrower_thread
+	 * to borrow the caller thread.  Set scb_guest_scb in
+	 * the callee's scb to the caller's SCB.  However, if
+	 * scb_guest_scb is not NULL, then the caller's thread
+	 * is returning to the caller and scb_guest_scb
 	 * needs to be set to NULL in the caller's scb.
 	 */
-	clc	ct1, SCB_BORROWER_TD(caller)
+	clc	ct1, SCB_GUEST_SCB(caller)
 	bnez	t1, 4f
-	clc	ct3, SCB_HOME_TD(caller)
-	csc	ct3, SCB_BORROWER_TD(callee)
+	csc	caller, SCB_GUEST_SCB(callee)
 	j	5f
 4:
-	csd	zero, SCB_BORROWER_TD(caller)
+	csd	zero, SCB_GUEST_SCB(caller)
 5:
 
 	/*
