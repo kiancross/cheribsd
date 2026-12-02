@@ -62,15 +62,18 @@ struct switchercb {
 
 	/*
 	 * Guest: the SCB of the code running on this SCB's home thread.  When
-	 * the home thread is running its own code, or is vacant, the field is
-	 * NULL.
-	 *
-	 * XXX: this field can be set in the wrong SCB.  A cocall sets it in the
-	 * caller's SCB, and a reply in the callee's.  But if the caller's or
-	 * callee's code is a guest on another process's thread, it belongs in
-	 * that thread's SCB instead.
+	 * the home thread is running its own code, or is vacant, the field
+	 * points to this SCB.
 	 */
 	struct switchercb * __capability	scb_guest_scb;
+
+	/*
+	 * Runner: the SCB of the thread that runs this SCB's code.  When the
+	 * code runs on its home thread, the field points to this SCB.  While
+	 * the code waits in cocall(2) or coaccept(2), the field keeps its last
+	 * value.
+	 */
+	struct switchercb * __capability	scb_runner_scb;
 
 	/*
 	 * Copy of switcher_target_sealcap, with which the switcher unseals

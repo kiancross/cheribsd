@@ -100,23 +100,6 @@ SWITCHER_ENTRY(switcher_coaccept)
 
 .Lhave_caller:
 	/*
-	 * If scb_guest_scb in the caller's scb is NULL, then
-	 * the current thread is the callee thread and is going
-	 * to borrow the caller thread.  Set scb_guest_scb in
-	 * the callee's scb to the caller's SCB.  However, if
-	 * scb_guest_scb is not NULL, then the caller's thread
-	 * is returning to the caller and scb_guest_scb
-	 * needs to be set to NULL in the caller's scb.
-	 */
-	clc	ct1, SCB_GUEST_SCB(caller)
-	bnez	t1, 4f
-	csc	caller, SCB_GUEST_SCB(callee)
-	j	5f
-4:
-	csd	zero, SCB_GUEST_SCB(caller)
-5:
-
-	/*
 	 * Restore the caller's context.
 	 */
 	SWITCHER_RESTORE caller
@@ -125,6 +108,22 @@ SWITCHER_ENTRY(switcher_coaccept)
 	 * Copy the callee's output buffer into the caller's input buffer.
 	 */
 	SWITCHER_COPY caller, ca3, a4, a0
+
+	/*
+	 * The caller's code is now running on this thread, so update the guest
+	 * field of the thread's SCB, and copy the callee's runner field to the
+	 * caller's.  The switcher holds the callee's SCB, which is not
+	 * necessarily the thread's (the callee's code may be running as a guest
+	 * on another process's thread), so it uses the runner field, which
+	 * points to the thread's SCB.
+	 *
+	 * Do this before we release the callee's lock below, so that another
+	 * caller's cocall cannot overwrite the callee's runner field while we
+	 * still need it to find which thread we are on.
+	 */
+	clc	ct1, SCB_RUNNER_SCB(callee)
+	csc	caller, SCB_GUEST_SCB(ct1)
+	csc	ct1, SCB_RUNNER_SCB(caller)
 
 	/*
 	 * Zero out the caller's scb_target_scb and our scb_caller_scb,
