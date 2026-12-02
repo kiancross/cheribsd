@@ -613,6 +613,9 @@ colocation_vacate(struct thread *td)
 	 */
 	colocation_sucap(&guestcap->scb_runner_scb, guestcap);
 
+	KFAIL_POINT_CODE(DEBUG_FP, colocation_vacate_pre_wakeup,
+	    /* do nothing */);
+
 	wakeup(COVACATE_WCHAN(hometd));
 	SWITCHER_UNLOCK();
 

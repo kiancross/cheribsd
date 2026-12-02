@@ -2196,6 +2196,25 @@ set_fail_point(const char *name, const char *setting)
 		cheribsdtest_failure_err("sysctlbyname(%s)", name);
 }
 
+static void
+hold_at_fail_point(const char *name, pid_t pid)
+{
+	char setting[64];
+
+	/*
+	 * The setting has no count (such as the "1*" in "1*pause"), because
+	 * once a count reaches 0, the next thread to reach the fail point
+	 * removes the setting without waking the paused thread.  Then when the
+	 * fail point is later set to "off", fail(9) finds no setting to remove
+	 * and so wakes nobody, leaving the paused thread asleep.
+	 *
+	 * Note that fail(9) accepts a "[pid N]" filter only after an argument,
+	 * so pass "(0)", which pause ignores.
+	 */
+	snprintf(setting, sizeof(setting), "pause(0)[pid %d]", pid);
+	set_fail_point(name, setting);
+}
+
 static bool
 fail_point_is_armed(const char *name)
 {
@@ -2262,7 +2281,6 @@ CHERIBSDTEST(colocation_home_not_yet_asleep,
     .ct_child_func = home_not_yet_asleep_callee,
     .ct_check_skip = skip_without_root)
 {
-	char setting[64];
 	void *target;
 	intcap_t buf = 0;
 	pid_t callee, releaser;
@@ -2281,18 +2299,7 @@ CHERIBSDTEST(colocation_home_not_yet_asleep,
 	if (callee == 0)
 		cheribsdtest_coexec_child();	/* callee B */
 
-	/*
-	 * The setting has no count (such as the "1*" in "1*pause"), because
-	 * once a count reaches 0, the next thread to reach the fail point
-	 * removes the setting without waking the paused thread.  Then when the
-	 * fail point is later set to "off", fail(9) finds no setting to remove
-	 * and so wakes nobody, leaving the paused thread asleep.
-	 *
-	 * Note that fail(9) accepts a "[pid N]" filter only after an argument,
-	 * so pass "(0)", which pause ignores.
-	 */
-	snprintf(setting, sizeof(setting), "pause(0)[pid %d]", callee);
-	set_fail_point(HOME_NOT_YET_ASLEEP_FAIL_POINT, setting);
+	hold_at_fail_point(HOME_NOT_YET_ASLEEP_FAIL_POINT, callee);
 
 	releaser = fork();
 	if (releaser == -1)
@@ -2315,6 +2322,121 @@ CHERIBSDTEST(colocation_home_not_yet_asleep,
 
 	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
 	    "releaser status 0x%x", status);
+
+	CHERIBSDTEST_VERIFY2((pid_t)buf == callee,
+	    "callee's syscall returned pid %d, expected %d", (pid_t)buf,
+	    callee);
+
+	cheribsdtest_success();
+}
+
+#define	SIGNAL_AFTER_SWAP_FAIL_POINT					\
+	"debug.fail_point.colocation_vacate_pre_wakeup"
+
+static void
+signal_after_swap_handler(int sig __unused)
+{
+}
+
+static void __dead2
+signal_after_swap_callee(void)
+{
+	struct sigaction sa;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = signal_after_swap_handler;
+
+	/* Without SA_RESTART, which would hide the bug under test. */
+	sa.sa_flags = 0;
+
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGUSR1, &sa, NULL) != 0)
+		err(EX_OSERR, "sigaction");
+
+	pid_reply_callee();
+}
+
+static void __dead2
+signal_after_swap_sender(pid_t caller, pid_t callee)
+{
+	/*
+	 * Wait until TA is held at the fail point, which comes after the swap,
+	 * so that the signal arrives between the swap and the wakeup.
+	 */
+	while (!is_asleep_in(caller, "failpt"))
+		usleep(1000);
+
+	if (kill(callee, SIGUSR1) != 0)
+		err(EX_OSERR, "kill");
+
+	/*
+	 * TB cannot sleep again until it takes back switcher_lock, which TA
+	 * holds until the fail point is turned off below.
+	 */
+	while (is_asleep_in(callee, "covacate"))
+		usleep(1000);
+
+	set_fail_point(SIGNAL_AFTER_SWAP_FAIL_POINT, "off");
+	_exit(0);
+}
+
+/*
+ * B is the callee and the test process A is the caller, with kernel threads
+ * TB and TA.  When B's code on TA makes a syscall, the vacate swaps trapframes
+ * with TB, and the fail point colocation_vacate_pre_wakeup then holds TA
+ * before it wakes TB.  Another child of A sends SIGUSR1 to B during the hold,
+ * and then releases TA once TB has woken.
+ *
+ *	A>B	=> {TA->B, (A)}
+ *	B@	|= {TB->B}	SIGUSR1 to B between the swap and the wakeup
+ *	A<B	=> {TB->A}
+ *
+ * Property under test: B's syscall still runs, as B, when a signal ends TB's
+ * sleep between the trapframe swap and the wakeup.
+ */
+CHERIBSDTEST(colocation_signal_after_swap,
+    "Check that a callee's syscall still runs when a signal to the callee "
+    "arrives while the syscall is being sent to its home thread",
+    .ct_child_func = signal_after_swap_callee,
+    .ct_check_skip = skip_without_root,
+    .ct_xfail_reason =
+	"If a signal ends the callee's sleep in covacate(2) after the "
+	"trapframe swap, the callee's syscall fails with EINTR without running")
+{
+	void *target;
+	intcap_t buf = 0;
+	pid_t callee, sender;
+	int status;
+
+	/* Wake a thread holding switcher_lock from a previous run that died. */
+	set_fail_point(SIGNAL_AFTER_SWAP_FAIL_POINT, "off");
+
+	hold_at_fail_point(SIGNAL_AFTER_SWAP_FAIL_POINT, getpid());
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();	/* callee B */
+
+	sender = fork();
+	if (sender == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (sender == 0)
+		signal_after_swap_sender(getppid(), callee);
+
+	target = wait_for_service(COLOCATION_PID_REPLY_SERVICE, callee);
+
+	/* This process is caller A. */
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	if (waitpid(sender, &status, 0) != sender)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "sender status 0x%x", status);
 
 	CHERIBSDTEST_VERIFY2((pid_t)buf == callee,
 	    "callee's syscall returned pid %d, expected %d", (pid_t)buf,
