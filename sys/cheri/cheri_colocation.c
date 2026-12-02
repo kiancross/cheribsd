@@ -936,7 +936,7 @@ DB_SHOW_COMMAND(scb, db_show_scb)
 		shown_hometd = false;
 
 		have_scb = colocation_fetch_caller_scb(td, &scb);
-		if (have_scb) {
+		if (have_scb && scb.scb_home_td != NULL) {
 			if (hometd != (__cheri_fromcap struct thread *)scb.scb_home_td) {
 				td = (__cheri_fromcap struct thread *)scb.scb_home_td;
 				p = td->td_proc;
@@ -954,7 +954,7 @@ DB_SHOW_COMMAND(scb, db_show_scb)
 
 		td = curthread;
 		have_scb = colocation_fetch_target_scb(td, &scb);
-		if (have_scb) {
+		if (have_scb && scb.scb_home_td != NULL) {
 			if (hometd != (__cheri_fromcap struct thread *)scb.scb_home_td) {
 				td = (__cheri_fromcap struct thread *)scb.scb_home_td;
 				p = td->td_proc;
