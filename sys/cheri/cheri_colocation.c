@@ -987,29 +987,30 @@ sys_covacate(struct thread *td, struct covacate_args *uap)
 int
 kern_covacate(struct thread *td)
 {
-	int error;
 
 	KFAIL_POINT_CODE(DEBUG_FP, colocation_covacate_pre_sleep,
 	    /* do nothing */);
 
 	SWITCHER_LOCK();
-	error = msleep(COVACATE_WCHAN(td), &switcher_lock,
+	(void)msleep(COVACATE_WCHAN(td), &switcher_lock,
 	    PPAUSE | PCATCH, "covacate", 0);
 	SWITCHER_UNLOCK();
 
-	if (error == 0) {
-		/*
-		 * We got woken up.  This means our own code is back (its
-		 * context is in our trapframe) and we can return with ERESTART,
-		 * to "bounce back" and execute the syscall userspace requested.
-		 */
-		//printf("%s: got switched to, td %p, returning ERESTART\n", __func__, td);
-		return (ERESTART);
-	} else {
-		//printf("%s: error %d, td %p\n", __func__, error, td);
-	}
-
-	return (error);
+	/*
+	 * After a vacate's swap, td's trapframe holds a syscall made by td's
+	 * code whilst it was a guest.  A signal can end the sleep above
+	 * between the swap and the wakeup, and returning EINTR would then fail
+	 * the syscall without running it.  This is harmless for a read(2) that
+	 * would have blocked and been interrupted anyway, but wrong for
+	 * getpid(2), which cannot fail with EINTR.  Always return ERESTART,
+	 * however the sleep ended, so that the syscall runs.
+	 *
+	 * XXX: as a result, coaccept() never fails with EINTR, even when its
+	 * wait is interrupted by a signal whose handler was installed without
+	 * SA_RESTART.  Revisit this when signal delivery inside the switcher
+	 * is fixed.
+	 */
+	return (ERESTART);
 }
 
 int

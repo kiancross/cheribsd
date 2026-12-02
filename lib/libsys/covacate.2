@@ -31,7 +31,7 @@
 .\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.Dd October 30, 2026
+.Dd December 1, 2026
 .Dt COVACATE 2
 .Os
 .Sh NAME
@@ -75,25 +75,15 @@ A's thread is now in
 .Fn covacate ,
 and stays vacant until A's code comes back to it.
 .Sh RETURN VALUES
-When the thread's code comes back,
-.Fn covacate
-does not return.
-Instead, the thread runs that code from where it stopped on the other thread.
-In the example above, B's thread makes the system call that B's code made on
-A's thread.
-If a signal interrupts the wait,
-.Fn covacate
-returns -1 and sets the global variable
-.Va errno
-to indicate the error.
-.Sh ERRORS
 The
 .Fn covacate
-system call will fail if:
-.Bl -tag -width Er
-.It Bq Er EINTR
-A signal interrupted the wait.
-.El
+system call never returns.
+Instead, when the thread's code comes back, the thread runs that code from
+where it stopped on the other thread.
+In the example above, B's thread makes the system call that B's code made on
+A's thread.
+If a signal interrupts the wait, the thread runs the signal handler and then
+resumes the wait.
 .Sh SEE ALSO
 .Xr coaccept 2 ,
 .Xr cocall 2
