@@ -40,6 +40,7 @@
 
 #include <sys/param.h>
 #include <sys/cpuset.h>
+#include <sys/mman.h>
 #include <sys/procdesc.h>
 #include <sys/queue.h>
 #include <sys/socket.h>
@@ -864,6 +865,101 @@ CHERIBSDTEST(colocation_zero_length,
 	cocall_or_fail(target, &buf, sizeof(buf), &buf, 0);
 	if (buf != ZERO_LENGTH_CALLER_MARKER)
 		cheribsdtest_failure_errx("a zero-length reply changed buf");
+
+	cheribsdtest_success();
+}
+
+#define	COLOCATION_BAD_BUFFER_SERVICE	"colocation_bad_buffer"
+
+static void __dead2
+bad_buffer_callee(void)
+{
+	intcap_t buf = 0;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_BAD_BUFFER_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/* Reply to the good cocall, the only one that reaches the callee. */
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "second coaccept returned");
+}
+
+static void
+bad_buffer_cocall(void *target, void *bad, const char *what, int want)
+{
+	intcap_t buf = 0;
+
+	if (cocall(target, bad, sizeof(buf), &buf, sizeof(buf)) != -1)
+		cheribsdtest_failure_errx("cocall from %s buffer succeeded",
+		    what);
+
+	if (errno != want)
+		cheribsdtest_failure_errx("cocall from %s buffer failed with "
+		    "errno %d, want %d", what, errno, want);
+}
+
+#ifdef __aarch64__
+#define	XFAIL_ARM64_COPY_FAULT						\
+	"On arm64, a fault in the cocall switcher's copy loop does "	\
+	"not fail the cocall"
+
+/* XXX: the test times out, and the caller then cannot be killed. */
+#define	SKIP_ARM64_COPY_FAULT	skip_known_panic
+#else
+#define	XFAIL_ARM64_COPY_FAULT	NULL
+#define	SKIP_ARM64_COPY_FAULT	NULL
+#endif
+
+CHERIBSDTEST(colocation_cocall_bad_buffer,
+    "Check that a cocall with an output buffer that the caller cannot read "
+    "fails with EFAULT or EPROT and leaves the callee usable",
+    .ct_child_func = bad_buffer_callee,
+    .ct_check_skip = SKIP_ARM64_COPY_FAULT,
+    .ct_xfail_reason = XFAIL_ARM64_COPY_FAULT)
+{
+	void *target;
+	intcap_t buf = 0;
+	char *page;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_BAD_BUFFER_SERVICE, pid);
+
+	page = mmap(NULL, getpagesize(), PROT_READ | PROT_WRITE, MAP_ANON,
+	    -1, 0);
+	if (page == MAP_FAILED)
+		cheribsdtest_failure_err("mmap");
+
+	/*
+	 * mmap() with PROT_NONE would return a capability with no read
+	 * permission, so the copy would fail with EPROT instead of a page
+	 * fault's EFAULT.
+	 */
+	if (mprotect(page, getpagesize(), PROT_NONE) != 0)
+		cheribsdtest_failure_err("mprotect");
+
+	bad_buffer_cocall(target, page, "an inaccessible", EFAULT);
+	bad_buffer_cocall(target, cheri_cleartag(&buf), "an untagged", EPROT);
+
+	/*
+	 * Check that the failed cocalls above released the callee's lock:
+	 * otherwise this cocall never returns.
+	 */
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
 
 	cheribsdtest_success();
 }
