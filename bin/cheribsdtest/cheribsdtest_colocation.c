@@ -795,6 +795,81 @@ CHERIBSDTEST(colocation_copy_length,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_ZERO_LENGTH_SERVICE	"colocation_zero_length"
+#define	ZERO_LENGTH_CALLER_MARKER	0x5ca11e12
+#define	ZERO_LENGTH_CALLEE_MARKER	0x5ca11ee0
+
+static void __dead2
+zero_length_callee(void)
+{
+	intcap_t buf = ZERO_LENGTH_CALLEE_MARKER;
+	ssize_t received;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_ZERO_LENGTH_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	received = coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf));
+	if (received < 0)
+		err(EX_OSERR, "coaccept");
+
+	/*
+	 * The reply carries the number of bytes that the cocall copied in, or
+	 * the value that a wrong copy left in buf.
+	 */
+	if (buf == ZERO_LENGTH_CALLEE_MARKER)
+		buf = received;
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/*
+	 * The caller's input length is zero, so this reply copies nothing.  buf
+	 * holds a marker different from the caller's, so a wrong copy would
+	 * show.
+	 */
+	buf = ZERO_LENGTH_CALLEE_MARKER;
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "third coaccept returned");
+}
+
+CHERIBSDTEST(colocation_zero_length,
+    "Check that a zero-length cocall or reply is valid and copies nothing",
+    .ct_child_func = zero_length_callee,
+    .ct_xfail_reason =
+	"A zero-length cocall or reply tries to copy 16 bytes instead of none")
+{
+	void *target;
+	intcap_t buf;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_ZERO_LENGTH_SERVICE, pid);
+
+	buf = ZERO_LENGTH_CALLER_MARKER;
+	cocall_or_fail(target, &buf, 0, &buf, sizeof(buf));
+	if (buf != 0)
+		cheribsdtest_failure_errx("callee received %zd bytes, want 0",
+		    (ssize_t)buf);
+
+	buf = ZERO_LENGTH_CALLER_MARKER;
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, 0);
+	if (buf != ZERO_LENGTH_CALLER_MARKER)
+		cheribsdtest_failure_errx("a zero-length reply changed buf");
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_SINGLE_CLIENT_SERVICE	"colocation_single_client"
 
 static void
