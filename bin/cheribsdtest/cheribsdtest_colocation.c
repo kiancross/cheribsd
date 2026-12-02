@@ -1273,8 +1273,9 @@ CHERIBSDTEST(colocation_served_incumbent_vacate,
      */
     .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
-	"Multi-client cocall is not yet supported: a second caller's cocall "
-	"clears the first caller's borrow record")
+	"Multi-client cocall is not yet supported: there is no mechanism to "
+	"send the callee's code home while the first caller's code occupies "
+	"its home thread")
 {
 	run_colocated_children(3, "incumbent saw the wrong pid");
 }
@@ -1369,9 +1370,9 @@ CHERIBSDTEST(colocation_pending_callee_vacate,
      */
     .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
-	"Multi-client cocall is not yet supported: a second caller's cocall "
-	"clears the first caller's borrow record, and nothing evicts the first "
-	"caller from the callee's home thread")
+	"Multi-client cocall is not yet supported: there is no mechanism to "
+	"send the callee's code home while the first caller's code occupies "
+	"its home thread")
 {
 	run_colocated_children(3, "callee saw the wrong pid");
 }
@@ -1455,10 +1456,7 @@ CHERIBSDTEST(colocation_pending_incumbent_vacate,
     "Check that, while a second caller's cocall to the same callee is still "
     "pending, the first caller's next syscall runs on its own thread as "
     "itself (multi-client cocall)",
-    .ct_child_func = colocation_pending_incumbent_child,
-    .ct_xfail_reason =
-	"Multi-client cocall is not yet supported: a second caller's cocall "
-	"clears the first caller's borrow record")
+    .ct_child_func = colocation_pending_incumbent_child)
 {
 	run_colocated_children(3, "incumbent saw the wrong pid");
 }
@@ -1757,10 +1755,7 @@ CHERIBSDTEST(colocation_nested_incumbent_vacate,
      * thread.  That code can then no longer be sent home, so a syscall from
      * it panics the kernel.
      */
-    .ct_check_skip = skip_known_panic,
-    .ct_xfail_reason =
-	"Multi-client cocall is not yet supported: a second caller's cocall "
-	"clears the first caller's borrow record")
+    .ct_check_skip = skip_known_panic)
 {
 	run_colocated_children(4, "incumbent saw the wrong pid");
 }

@@ -95,40 +95,6 @@ SWITCHER_ENTRY(switcher_cocall)
 	bnez	t3, .Ltake_lock
 
 	/*
-	 * If scb_guest_scb in the callee's scb is NULL, then
-	 * the current thread is the caller thread and is going
-	 * to borrow the callee thread.  Set scb_guest_scb in
-	 * the caller's scb to the callee's SCB.  However, if
-	 * scb_guest_scb is not NULL, then the callee's thread
-	 * is returning to the callee and scb_guest_scb
-	 * needs to be set to NULL in the callee's scb.
-	 *
-	 * XXX: The non-NULL branch assumes that the callee's
-	 * thread hosts this caller's code, and clears the
-	 * record without checking.  Say A cocalls B, and B's
-	 * reply leaves A's code on B's thread.  If C then
-	 * cocalls B, this branch clears the record that A's
-	 * code is on B's thread.  What A's next syscall then
-	 * does depends on whether B has replied to C:
-	 *
-	 *  - Before the reply, the syscall runs as B.  See
-	 *    cheribsdtest colocation_pending_incumbent_vacate.
-	 *
-	 *  - After the reply, B's record names C, whose thread is
-	 *    not waiting in covacate(2), so colocation_vacate()
-	 *    returns false and trap() restarts the syscall until
-	 *    C's thread sleeps in covacate(2).  See cheribsdtest
-	 *    colocation_served_incumbent_vacate.
-	 */
-	clc	ct1, SCB_GUEST_SCB(callee)
-	bnez	t1, 5f
-	csc	callee, SCB_GUEST_SCB(caller)
-	j	6f
-5:
-	csd	zero, SCB_GUEST_SCB(callee)
-6:
-
-	/*
 	 * Put the caller cookie (caller's data capability with the tag
 	 * stripped off) where the callee wants it.
 	 */
@@ -150,6 +116,18 @@ SWITCHER_ENTRY(switcher_cocall)
 	 */
 	SWITCHER_COPY callee, ca3, a4, a0, switcher_cocall_copy_start, \
 	    switcher_cocall_copy_end
+
+	/*
+	 * The callee's code is now running on this thread, so update the guest
+	 * field of the thread's SCB, and copy the caller's runner field to the
+	 * callee's.  The switcher holds the caller's SCB, which is not
+	 * necessarily the thread's (the caller's code may be running as a guest
+	 * on another process's thread), so it uses the runner field, which
+	 * points to the thread's SCB.
+	 */
+	clc	ct1, SCB_RUNNER_SCB(caller)
+	csc	callee, SCB_GUEST_SCB(ct1)
+	csc	ct1, SCB_RUNNER_SCB(callee)
 
 	li	t0, 0
 
@@ -187,7 +165,6 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 	csc	cnull, SCB_CALLER_SCB(ct1)
 
 	/* Clear state in the caller's scb. */
-	csd	zero, SCB_GUEST_SCB(caller)
 	csc	cnull, SCB_TARGET_SCB(caller)
 
 	SWITCHER_RESTORE caller

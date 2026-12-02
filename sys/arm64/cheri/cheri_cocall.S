@@ -126,40 +126,6 @@ SWITCHER_ENTRY(switcher_cocall)
 	cbnz	w11, .Ltake_lock
 
 	/*
-	 * If scb_guest_scb in the callee's scb is NULL, then
-	 * the current thread is the caller thread and is going
-	 * to borrow the callee thread.  Set scb_guest_scb in
-	 * the caller's scb to the callee's SCB.  However, if
-	 * scb_guest_scb is not NULL, then the callee's thread
-	 * is returning to the callee and scb_guest_scb
-	 * needs to be set to NULL in the callee's scb.
-	 *
-	 * XXX: The non-NULL branch assumes that the callee's
-	 * thread hosts this caller's code, and clears the
-	 * record without checking.  Say A cocalls B, and B's
-	 * reply leaves A's code on B's thread.  If C then
-	 * cocalls B, this branch clears the record that A's
-	 * code is on B's thread.  What A's next syscall then
-	 * does depends on whether B has replied to C:
-	 *
-	 *  - Before the reply, the syscall runs as B.  See
-	 *    cheribsdtest colocation_pending_incumbent_vacate.
-	 *
-	 *  - After the reply, B's record names C, whose thread is
-	 *    not waiting in covacate(2), so colocation_vacate()
-	 *    returns false and trap() restarts the syscall until
-	 *    C's thread sleeps in covacate(2).  See cheribsdtest
-	 *    colocation_served_incumbent_vacate.
-	 */
-	ldr	x9, SCB_GUEST_SCB(c8)
-	cbnz	x9, 5f
-	str	c8, SCB_GUEST_SCB(c29)
-	b	6f
-5:
-	str	xzr, SCB_GUEST_SCB(c8)
-6:
-
-	/*
 	 * Put the caller cookie (caller's data capability with the tag
 	 * stripped off) where the callee wants it.
 	 */
@@ -179,6 +145,18 @@ SWITCHER_ENTRY(switcher_cocall)
 	 */
 	SWITCHER_COPY c8, c3, x4, x14, switcher_cocall_copy_start, \
 	    switcher_cocall_copy_end
+
+	/*
+	 * The callee's code is now running on this thread, so update the guest
+	 * field of the thread's SCB, and copy the caller's runner field to the
+	 * callee's.  The switcher holds the caller's SCB, which is not
+	 * necessarily the thread's (the caller's code may be running as a guest
+	 * on another process's thread), so it uses the runner field, which
+	 * points to the thread's SCB.
+	 */
+	ldr	c12, SCB_RUNNER_SCB(c29)
+	str	c8, SCB_GUEST_SCB(c12)
+	str	c12, SCB_RUNNER_SCB(c8)
 
 	/*
 	 * We're returning success; clear the carry flag.
@@ -223,14 +201,7 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 	stlr	czr, SCB_CALLER_SCB(c9)
 
 	/* Clear state in the caller's scb. */
-	str	czr, SCB_GUEST_SCB(c29)
 	str	czr, SCB_TARGET_SCB(c29)
-
-	/*
-	 * XXX: if the callee's scb_guest_scb was set, the switcher cleared it
-	 * before the copy, and nothing here restores it.  Say A's code runs on
-	 * B's thread and cocalls B: A's next syscall then runs as B.
-	 */
 
 	/*
 	 * Give the caller back the context that the switcher replaced with the

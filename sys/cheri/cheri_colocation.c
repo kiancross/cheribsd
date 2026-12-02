@@ -279,6 +279,20 @@ errno_cap(int error)
 }
 
 /*
+ * Return a capability to the SCB of td's guest, or NULL if td has no guest.
+ * scb is a copy of td's SCB.
+ */
+static struct switchercb * __capability
+colocation_guest_cap(struct thread *td, const struct switchercb *scb)
+{
+
+	if (scb->scb_guest_scb == td->td_scb)
+		return (NULL);
+
+	return (scb->scb_guest_scb);
+}
+
+/*
  * Return the home thread of td's guest.  Return NULL if td has no guest or
  * the guest's home thread has exited.
  *
@@ -291,14 +305,16 @@ struct thread *
 colocation_guest_home(struct thread *td)
 {
 	struct switchercb scb;
+	struct switchercb * __capability guestcap;
 
 	if (!colocation_fetch_scb(td, &scb))
 		return (NULL);
 
-	if (scb.scb_guest_scb == NULL)
+	guestcap = colocation_guest_cap(td, &scb);
+	if (guestcap == NULL)
 		return (NULL);
 
-	return (colocation_scb_home_td(scb.scb_guest_scb));
+	return (colocation_scb_home_td(guestcap));
 }
 
 void
@@ -341,7 +357,7 @@ colocation_thread_exit(struct thread *td)
 	colocation_sucap(&tdcap->scb_caller_scb, errno_cap(ENOLINK));
 
 	colocation_sucap(&tdcap->scb_home_td, NULL);
-	colocation_sucap(&tdcap->scb_guest_scb, NULL);
+	colocation_sucap(&tdcap->scb_guest_scb, tdcap);
 
 	td->td_scb = NULL;
 }
@@ -435,23 +451,27 @@ static bool
 colocation_vacate(struct thread *td)
 {
 	struct switchercb scb;
-	struct switchercb * __capability tdcap;
+	struct switchercb * __capability guestcap, * __capability tdcap;
 	struct thread *hometd;
 	struct trapframe hometrapframe;
 	bool vacant;
 
-	if (!colocation_fetch_scb(td, &scb) || scb.scb_guest_scb == NULL) {
+	if (!colocation_fetch_scb(td, &scb))
+		return (true);
+
+	guestcap = colocation_guest_cap(td, &scb);
+	if (guestcap == NULL) {
 		/* td hosts no guest. */
 		return (true);
 	}
 
 	/*
 	 * Hold switcher_lock, the interlock of covacate(2)'s sleep, so that
-	 * hometd sees the swap and the clear of td's guest field as one step,
-	 * even if a signal wakes it.
+	 * hometd sees the swap and the stores to the guest and runner fields as
+	 * one step, even if a signal wakes it.
 	 */
 	SWITCHER_LOCK();
-	hometd = colocation_scb_home_td(scb.scb_guest_scb);
+	hometd = colocation_scb_home_td(guestcap);
 
 	/* XXX: a guest's home thread can exit while its code runs on td. */
 	KASSERT(hometd != NULL,
@@ -475,8 +495,6 @@ colocation_vacate(struct thread *td)
 
 	KASSERT(td == (__cheri_fromcap struct thread *)scb.scb_home_td,
 	    ("%s: td %p != scb_home_td %p\n", __func__, td, (__cheri_fromcap struct thread *)scb.scb_home_td));
-	KASSERT(hometd != td,
-	    ("%s: hometd %p == td %p\n", __func__, hometd, td));
 
 	COLOCATION_DEBUG("vacating td %p, pid %d (%s), switchercb %lp, "
 	    "to td %p, pid %d (%s), switchercb %lp",
@@ -534,7 +552,8 @@ colocation_vacate(struct thread *td)
 
 	/* td's thread is now vacant, and the guest's code is home. */
 	tdcap = td->td_scb;
-	colocation_sucap(&tdcap->scb_guest_scb, NULL);
+	colocation_sucap(&tdcap->scb_guest_scb, tdcap);
+	colocation_sucap(&guestcap->scb_runner_scb, guestcap);
 
 	wakeup(COVACATE_WCHAN(hometd));
 	SWITCHER_UNLOCK();
@@ -672,6 +691,8 @@ setup_scb(struct thread *td)
 	colocation_sucap(&tdcap->scb_home_td,
 	    (__cheri_tocap void * __capability)td);
 	colocation_sucap(&tdcap->scb_caller_scb, errno_cap(EAGAIN));
+	colocation_sucap(&tdcap->scb_guest_scb, tdcap);
+	colocation_sucap(&tdcap->scb_runner_scb, tdcap);
 
 	return (0);
 }
@@ -1321,6 +1342,7 @@ db_print_scb(struct thread *td, struct switchercb *scbp)
 	db_print_cap(td, "    scb_target_scb:       ", scbp->scb_target_scb);
 	db_print_cap(td, "    scb_home_td:          ", scbp->scb_home_td);
 	db_print_cap(td, "    scb_guest_scb:        ", scbp->scb_guest_scb);
+	db_print_cap(td, "    scb_runner_scb:       ", scbp->scb_runner_scb);
 	db_print_cap(td, "    scb_target_unsealcap: ",
 	    scbp->scb_target_unsealcap);
 	db_print_cap(td, "    scb_csp:              ", scbp->scb_csp);
