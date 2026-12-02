@@ -602,6 +602,13 @@ colocation_vacate(struct thread *td)
 	memcpy(td->td_frame, &hometrapframe, sizeof(struct trapframe));
 	thread_unlock(hometd);
 
+	/*
+	 * A test holds td here, before the stores below, to check that hometd
+	 * stays in covacate(2) until they are done.
+	 */
+	KFAIL_POINT_CODE(DEBUG_FP, colocation_vacate_pre_wakeup,
+	    /* do nothing */);
+
 	/* td's thread is now vacant, and the guest's code is home. */
 	tdcap = td->td_scb;
 	colocation_sucap(&tdcap->scb_guest_scb, tdcap);
