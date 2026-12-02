@@ -57,6 +57,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sysexits.h>
@@ -867,17 +868,17 @@ CHERIBSDTEST(colocation_cocall_bad_buffer,
 	cheribsdtest_success();
 }
 
-#define	COLOCATION_SINGLE_CLIENT_SERVICE	"colocation_single_client"
+#define	COLOCATION_PID_REPLY_SERVICE	"colocation_pid_reply"
 
-static void
-colocation_single_client_callee(void)
+static void __dead2
+pid_reply_callee(void)
 {
 	intcap_t buf = 0;
 
 	if (cosetup(COSETUP_COACCEPT) != 0)
 		err(EX_OSERR, "cosetup");
 
-	if (coregister(COLOCATION_SINGLE_CLIENT_SERVICE, NULL) != 0)
+	if (coregister(COLOCATION_PID_REPLY_SERVICE, NULL) != 0)
 		err(EX_OSERR, "coregister");
 
 	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
@@ -915,7 +916,7 @@ colocation_single_client_callee(void)
 CHERIBSDTEST(colocation_single_client_vacate,
     "Check that a callee's syscall during a cocall and its caller's next "
     "syscall each run as their own process",
-    .ct_child_func = colocation_single_client_callee)
+    .ct_child_func = pid_reply_callee)
 {
 	void *target;
 	intcap_t buf = 0;
@@ -930,8 +931,7 @@ CHERIBSDTEST(colocation_single_client_vacate,
 	if (pid == 0) {
 		cheribsdtest_coexec_child();
 	} else {
-		target = wait_for_service(COLOCATION_SINGLE_CLIENT_SERVICE,
-		    pid);
+		target = wait_for_service(COLOCATION_PID_REPLY_SERVICE, pid);
 
 		cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
 
@@ -1926,6 +1926,20 @@ CHERIBSDTEST(colocation_signal_while_hosted,
 	run_colocated_children(2, "signal not delivered to hosted code");
 }
 
+static bool
+is_asleep_in(pid_t pid, const char *wmesg)
+{
+	struct kinfo_proc kp;
+	size_t len;
+	int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+
+	len = sizeof(kp);
+	if (sysctl(mib, nitems(mib), &kp, &len, NULL, 0) != 0)
+		cheribsdtest_failure_err("sysctl");
+
+	return (strcmp(kp.ki_wmesg, wmesg) == 0);
+}
+
 #define	COLOCATION_KILLED_WHILE_HOSTED_SERVICE	"colocation_killed_while_hosted"
 
 static void __dead2
@@ -2052,6 +2066,153 @@ CHERIBSDTEST(colocation_callee_killed_while_hosted,
 
 	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
 	    "caller status 0x%x", status);
+
+	cheribsdtest_success();
+}
+
+static const char *
+skip_without_root(const struct cheri_test *ctp __unused)
+{
+	if (geteuid() != 0)
+		return ("Needs root to set a fail point");
+
+	return (NULL);
+}
+
+static void
+set_fail_point(const char *name, const char *setting)
+{
+	if (sysctlbyname(name, NULL, NULL, setting, strlen(setting)) != 0)
+		cheribsdtest_failure_err("sysctlbyname(%s)", name);
+}
+
+static bool
+fail_point_is_armed(const char *name)
+{
+	char setting[128] = { 0 };
+	size_t len;
+
+	/* The kernel does not terminate the string. */
+	len = sizeof(setting) - 1;
+
+	/* Uses err(3), because a coexec child calls this function. */
+	if (sysctlbyname(name, setting, &len, NULL, 0) != 0)
+		err(EX_OSERR, "sysctlbyname(%s)", name);
+
+	return (strcmp(setting, "off") != 0);
+}
+
+#define	HOME_NOT_YET_ASLEEP_FAIL_POINT					\
+	"debug.fail_point.colocation_covacate_pre_sleep"
+
+static void __dead2
+home_not_yet_asleep_callee(void)
+{
+	/*
+	 * The first coaccept(), in pid_reply_callee(), sends this thread into
+	 * covacate(2) to wait for a caller.  Wait until the test process has
+	 * armed the fail point, so that it holds this thread there.
+	 */
+	while (!fail_point_is_armed(HOME_NOT_YET_ASLEEP_FAIL_POINT))
+		usleep(1000);
+
+	pid_reply_callee();
+}
+
+/*
+ * Ends the hold on TB once B's syscall has tried to send B's code home.
+ * Because of a bug, this can be detected when TA is asleep in covacate(2).
+ */
+static void __dead2
+home_not_yet_asleep_releaser(pid_t caller)
+{
+	while (!is_asleep_in(caller, "covacate"))
+		usleep(1000);
+
+	set_fail_point(HOME_NOT_YET_ASLEEP_FAIL_POINT, "off");
+	_exit(0);
+}
+
+/*
+ * B is the callee and the test process A is the caller, with kernel threads
+ * TB and TA.  The fail point colocation_covacate_pre_sleep holds TB before
+ * it goes to sleep, and A cocalls B during the hold.  Another child of A
+ * ends the hold once B's syscall has tried to send B's code home to TB.
+ *
+ *	A>B	=> {TA->B, (A)}
+ *	B@	|= {TB->B}
+ *	A<B	=> {TB->A}
+ *
+ * Property under test: B's syscall runs, as B, even when it tries to send
+ * B's code home before TB is asleep in covacate(2).
+ */
+CHERIBSDTEST(colocation_home_not_yet_asleep,
+    "Check that a callee's syscall during a cocall runs, as the callee, even "
+    "when the callee's own thread is not yet asleep in covacate(2)",
+    .ct_child_func = home_not_yet_asleep_callee,
+    .ct_check_skip = skip_without_root,
+    .ct_xfail_reason =
+	"The kernel moves the callee's syscall to the callee's own thread "
+	"before that thread is asleep in covacate(2), so the wakeup is lost "
+	"and the syscall never runs")
+{
+	char setting[64];
+	void *target;
+	intcap_t buf = 0;
+	pid_t callee, releaser;
+	int status;
+
+	/*
+	 * Clear a setting left by a run that died, which would let the callee
+	 * start before the fail point is set for it.
+	 */
+	set_fail_point(HOME_NOT_YET_ASLEEP_FAIL_POINT, "off");
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();	/* callee B */
+
+	/*
+	 * The setting has no count (such as the "1*" in "1*pause"), because
+	 * once a count reaches 0, the next thread to reach the fail point
+	 * removes the setting without waking the paused thread.  Then when the
+	 * fail point is later set to "off", fail(9) finds no setting to remove
+	 * and so wakes nobody, leaving the paused thread asleep.
+	 *
+	 * Note that fail(9) accepts a "[pid N]" filter only after an argument,
+	 * so pass "(0)", which pause ignores.
+	 */
+	snprintf(setting, sizeof(setting), "pause(0)[pid %d]", callee);
+	set_fail_point(HOME_NOT_YET_ASLEEP_FAIL_POINT, setting);
+
+	releaser = fork();
+	if (releaser == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (releaser == 0)
+		home_not_yet_asleep_releaser(getppid());
+
+	target = wait_for_service(COLOCATION_PID_REPLY_SERVICE, callee);
+
+	/* "off" can wake TB only once TB is asleep in the fail point. */
+	while (!is_asleep_in(callee, "failpt"))
+		usleep(1000);
+
+	/* This process is caller A. */
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	if (waitpid(releaser, &status, 0) != releaser)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "releaser status 0x%x", status);
+
+	CHERIBSDTEST_VERIFY2((pid_t)buf == callee,
+	    "callee's syscall returned pid %d, expected %d", (pid_t)buf,
+	    callee);
 
 	cheribsdtest_success();
 }
