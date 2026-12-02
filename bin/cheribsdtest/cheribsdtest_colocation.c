@@ -906,24 +906,10 @@ bad_buffer_cocall(void *target, void *bad, const char *what, int want)
 		    "errno %d, want %d", what, errno, want);
 }
 
-#ifdef __aarch64__
-#define	XFAIL_ARM64_COPY_FAULT						\
-	"On arm64, a fault in the cocall switcher's copy loop does "	\
-	"not fail the cocall"
-
-/* XXX: the test times out, and the caller then cannot be killed. */
-#define	SKIP_ARM64_COPY_FAULT	skip_known_panic
-#else
-#define	XFAIL_ARM64_COPY_FAULT	NULL
-#define	SKIP_ARM64_COPY_FAULT	NULL
-#endif
-
 CHERIBSDTEST(colocation_cocall_bad_buffer,
     "Check that a cocall with an output buffer that the caller cannot read "
     "fails with EFAULT or EPROT and leaves the callee usable",
-    .ct_child_func = bad_buffer_callee,
-    .ct_check_skip = SKIP_ARM64_COPY_FAULT,
-    .ct_xfail_reason = XFAIL_ARM64_COPY_FAULT)
+    .ct_child_func = bad_buffer_callee)
 {
 	void *target;
 	intcap_t buf = 0;
@@ -3328,9 +3314,7 @@ colocation_switcher_cocall_fault_callee(void)
 CHERIBSDTEST(colocation_switcher_cocall_fault,
     "Check that a cocall whose copy faults preserves the caller's "
     "c19-c28, q8-q15, FPCR, FPSR, and CTPIDR_EL0",
-    .ct_child_func = colocation_switcher_cocall_fault_callee,
-    .ct_check_skip = SKIP_ARM64_COPY_FAULT,
-    .ct_xfail_reason = XFAIL_ARM64_COPY_FAULT)
+    .ct_child_func = colocation_switcher_cocall_fault_callee)
 {
 	void *target;
 	void *cocall_code;

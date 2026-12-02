@@ -169,13 +169,20 @@ SWITCHER_ENTRY(switcher_cocall)
 	b	.Lreturn
 
 SWITCHER_LABEL(switcher_cocall_copy_onfault)
-	/* Assumes x0 holds errno and that 'c29' points to caller's scb. */
+	/*
+	 * The kernel resumes here, with an errno in x0, when the copy loop
+	 * faults on a bad buffer.  Back out of the cocall.  c29 still points
+	 * to the caller's SCB.
+	 */
 
-	/* Clear state in the callee's scb. */
+	/*
+	 * Clear state in the callee's scb.  Load the cookie pointer into c13,
+	 * which SWITCHER_RETURN zeroes, so that it does not reach the caller.
+	 */
 	ldr	c9, SCB_TARGET_SCB(c29)
-	ldr	c10, SCB_COOKIEP(c9)
-	cbz	x10, .Lonfault_cookie_done
-	str	czr, [c10]
+	ldr	c13, SCB_COOKIEP(c9)
+	cbz	x13, .Lonfault_cookie_done
+	str	czr, [c13]
 .Lonfault_cookie_done:
 	stlr	czr, SCB_CALLER_SCB(c9)
 
@@ -183,13 +190,13 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 	str	czr, SCB_BORROWER_TD(c29)
 	str	czr, SCB_TARGET_SCB(c29)
 
-	ldr	c8, SCB_CSP(c29)
-	mov	csp, c8
-	ldr	clr, SCB_CRA(c29)
+	/*
+	 * XXX: if the callee's scb_borrower_td was set, the switcher cleared it
+	 * before the copy, and nothing here restores it.  Say A's code runs on
+	 * B's thread and cocalls B: A's next syscall then runs as B.
+	 */
 
-	// XXX: I have no idea how to get here.
-	brk	42
-
+	SWITCHER_SET_ERROR_FLAG
 	b	.Lreturn
 
 END(switcher_cocall)
