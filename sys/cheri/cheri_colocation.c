@@ -265,19 +265,15 @@ errno_cap(int error)
 	return (cheri_capability_build_user_rwx_unchecked(0, 0, 0, error));
 }
 
-void
-colocation_guest_home(struct thread *td, struct thread **hometdp)
+struct thread *
+colocation_guest_home(struct thread *td)
 {
 	struct switchercb scb;
-	bool have_scb;
 
-	have_scb = colocation_fetch_scb(td, &scb);
-	if (!have_scb) {
-		*hometdp = NULL;
-		return;
-	}
+	if (!colocation_fetch_scb(td, &scb))
+		return (NULL);
 
-	*hometdp = (__cheri_fromcap struct thread *)scb.scb_borrower_td;
+	return ((__cheri_fromcap struct thread *)scb.scb_borrower_td);
 }
 
 void
