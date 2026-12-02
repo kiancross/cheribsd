@@ -1266,12 +1266,6 @@ CHERIBSDTEST(colocation_served_incumbent_vacate,
     "the first caller's next syscall runs on its own thread as itself "
     "(multi-client cocall)",
     .ct_child_func = colocation_served_incumbent_child,
-    /*
-     * XXX: a process can exit while its code runs on another process's
-     * thread.  That code can then no longer be sent home, so a syscall from
-     * it panics the kernel.
-     */
-    .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
 	"Multi-client cocall is not yet supported: there is no mechanism to "
 	"send the callee's code home while the first caller's code occupies "
@@ -1363,12 +1357,6 @@ CHERIBSDTEST(colocation_pending_callee_vacate,
     "and the second caller's next syscall runs as the second caller "
     "(multi-client cocall)",
     .ct_child_func = colocation_pending_callee_child,
-    /*
-     * XXX: a process can exit while its code runs on another process's
-     * thread.  That code can then no longer be sent home, so a syscall from
-     * it panics the kernel.
-     */
-    .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
 	"Multi-client cocall is not yet supported: there is no mechanism to "
 	"send the callee's code home while the first caller's code occupies "
@@ -1749,13 +1737,7 @@ CHERIBSDTEST(colocation_nested_incumbent_vacate,
     "second caller, with a first caller hosted on its thread, the nested "
     "callee's syscall and the first caller's next syscall each run as their "
     "own process (multi-client cocall)",
-    .ct_child_func = colocation_nested_incumbent_child,
-    /*
-     * XXX: a process can exit while its code runs on another process's
-     * thread.  That code can then no longer be sent home, so a syscall from
-     * it panics the kernel.
-     */
-    .ct_check_skip = skip_known_panic)
+    .ct_child_func = colocation_nested_incumbent_child)
 {
 	run_colocated_children(4, "incumbent saw the wrong pid");
 }
@@ -1908,12 +1890,6 @@ CHERIBSDTEST(colocation_signal_while_hosted,
     "Check that a signal to a hosted process interrupts its code on the "
     "thread hosting it, and that the handler runs as the hosted process",
     .ct_child_func = colocation_signal_while_hosted_child,
-    /*
-     * XXX: a process can exit while its code runs on another process's
-     * thread.  That code can then no longer be sent home, so a syscall from
-     * it panics the kernel.
-     */
-    .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
 	"The kernel runs the handler on the process's vacant home thread, not "
 	"where its code runs")
