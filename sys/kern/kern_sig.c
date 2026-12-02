@@ -337,7 +337,7 @@ ast_sig(struct thread *td, int tda)
 	 * thread holds the guest's registers, so this process's handler
 	 * would interrupt the guest's code.
 	 */
-	colocation_guest_home(td, &hometd);
+	hometd = colocation_guest_home(td);
 	if (hometd != NULL) {
 		//printf("%s: bingo, td %p, hometd %p\n", __func__, td, hometd);
 		has_guest = true;
@@ -2241,7 +2241,7 @@ trapsignal(struct thread *td, ksiginfo_t *ksi)
 	 * so queue the signal to the guest's home thread.
 	 */
 	origtd = td;
-	colocation_guest_home(td, &hometd);
+	hometd = colocation_guest_home(td);
 	if (hometd != NULL) {
 		//printf("%s: bingo, td %p, hometd %p\n", __func__, td, hometd);
 		has_guest = true;
