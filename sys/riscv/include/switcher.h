@@ -107,7 +107,7 @@ SWITCHER_LABEL(\start_label)
 	cincoffset	ct4, ct4, CHERICAP_SIZE
 	addi	t5, t5, -CHERICAP_SIZE
 .Lcopy_test:
-	bgtz	t5, .Lcopy_loop
+	bnez	t5, .Lcopy_loop
 	.ifnb \end_label
 SWITCHER_LABEL(\end_label)
 	.endif
