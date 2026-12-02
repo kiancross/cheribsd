@@ -148,6 +148,7 @@
 	cmp	\outlen, x13
 	csel	x13, x13, \outlen, hs
 	mov	\copied, x13
+	b	.Lcopy_test
 
 	.ifnb \start_label
 SWITCHER_LABEL(\start_label)
@@ -156,6 +157,7 @@ SWITCHER_LABEL(\start_label)
 	add	x13, x13, #-16
 	ldr	c11, [\outbuf, x13]
 	str	c11, [c12, x13]
+.Lcopy_test:
 	cbnz	x13, .Lcopy_loop
 	.ifnb \end_label
 SWITCHER_LABEL(\end_label)

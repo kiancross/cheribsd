@@ -84,9 +84,10 @@
 	cld	t5, SCB_INLEN(\scb)
 
 	mv	\copied, t5
-	bgeu	\outlen, t5, .Lcopy_loop
+	bgeu	\outlen, t5, .Lcopy_test
 	mv	t5, \outlen
 	mv	\copied, \outlen
+	j	.Lcopy_test
 
 	.ifnb \start_label
 SWITCHER_LABEL(\start_label)
@@ -97,6 +98,7 @@ SWITCHER_LABEL(\start_label)
 	cincoffset	ct1, ct1, CHERICAP_SIZE
 	cincoffset	ct4, ct4, CHERICAP_SIZE
 	addi	t5, t5, -CHERICAP_SIZE
+.Lcopy_test:
 	bgtz	t5, .Lcopy_loop
 	.ifnb \end_label
 SWITCHER_LABEL(\end_label)

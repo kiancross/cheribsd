@@ -762,9 +762,7 @@ zero_length_callee(void)
 
 CHERIBSDTEST(colocation_zero_length,
     "Check that a zero-length cocall or reply is valid and copies nothing",
-    .ct_child_func = zero_length_callee,
-    .ct_xfail_reason =
-	"A zero-length cocall or reply tries to copy 16 bytes instead of none")
+    .ct_child_func = zero_length_callee)
 {
 	void *target;
 	intcap_t buf;
