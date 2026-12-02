@@ -42,6 +42,7 @@ __FBSDID("$FreeBSD$");
 #include <sys/limits.h>
 #include <sys/mman.h>
 #include <sys/proc.h>
+#include <sys/signalvar.h>
 #include <sys/sx.h>
 #include <sys/syscall.h>
 #include <sys/syscallsubr.h>
@@ -97,6 +98,27 @@ struct sx		switcher_lock;
 
 /* Sleep for about 10 ms between retries. */
 #define	VACATE_SLEEP_TICKS	(hz / 100)
+
+/*
+ * Like KASSERT, for a state that a process can reach only because part of the
+ * colocation design is not built yet.  If exp is false, print msg and kill p
+ * instead of panicking the kernel.
+ *
+ * Unlike KASSERT, it is compiled in without INVARIANTS and returns after a
+ * failure; its value is exp.  The caller must not hold p's process lock.
+ */
+#define	KASSERT_PROC(exp, p, msg)					\
+	(__predict_true(exp) ? true :					\
+	    (printf msg, kassert_proc_kill(p), false))
+
+static void
+kassert_proc_kill(struct proc *p)
+{
+
+	PROC_LOCK(p);
+	killproc(p, "colocation assertion failed");
+	PROC_UNLOCK(p);
+}
 
 static int colocation_debug;
 SYSCTL_INT(_debug, OID_AUTO, colocation_debug, CTLFLAG_RWTUN,
@@ -473,9 +495,11 @@ colocation_vacate(struct thread *td)
 	SWITCHER_LOCK();
 	hometd = colocation_scb_home_td(guestcap);
 
-	/* XXX: a guest's home thread can exit while its code runs on td. */
-	KASSERT(hometd != NULL,
-	    ("%s: the guest's home thread has exited\n", __func__));
+	if (!KASSERT_PROC(hometd != NULL, td->td_proc,
+	    ("%s: the guest's home thread has exited\n", __func__))) {
+		SWITCHER_UNLOCK();
+		return (false);
+	}
 
 #if   defined(__riscv)
 	KASSERT(td->td_frame->tf_t[0] != SYS_covacate,
