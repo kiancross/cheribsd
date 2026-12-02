@@ -91,12 +91,8 @@ SWITCHER_ENTRY(switcher_coaccept)
 	li	t0, SYS_covacate
 	ecall
 
-	/*
-	 * Returned from covacate(2).
-	 *
-	 * XXX: Wait for the spinlock to be released.
-	 */
-	j	.Lreturn
+	/* Not reached: covacate(2) does not return. */
+	unimp
 
 .Lhave_caller:
 	/*
@@ -137,7 +133,6 @@ SWITCHER_ENTRY(switcher_coaccept)
 
 	SWITCHER_CLEAR_ERROR_FLAG
 
-.Lreturn:
 	SWITCHER_RETURN
 END(switcher_coaccept)
 
