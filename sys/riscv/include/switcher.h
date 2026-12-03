@@ -46,4 +46,112 @@
 #define	SCB_INLEN(X)		10*CHERICAP_SIZE(X)
 #define	SCB_COOKIEP(X)		11*CHERICAP_SIZE(X)
 
+#ifdef LOCORE
+#define	SWITCHER_ENTRY(sym)					\
+	.text; .globl sym; .type sym,@object; .align 4; sym: .cfi_startproc
+
+/* A point in the switcher that the kernel looks up by name. */
+#define	SWITCHER_LABEL(x)					\
+	.globl x; .type x,@object; x:
+
+/*
+ * The macros below overwrite only the scratch registers (t1-t5) and their
+ * outputs, so a switcher can not rely on said registers keeping their values
+ * across a macro.
+ */
+
+/*
+ * Save the stack pointer and return address in the SCB at scb.
+ */
+	.macro	SWITCHER_SAVE scb
+	csc	csp, SCB_CSP(\scb)
+	csc	cra, SCB_CRA(\scb)
+	.endm
+
+/*
+ * Restore the stack pointer and return address that the switcher saved in
+ * the SCB at scb.
+ */
+	.macro	SWITCHER_RESTORE scb
+	clc	csp, SCB_CSP(\scb)
+	clc	cra, SCB_CRA(\scb)
+	.endm
+
+/*
+ * Copy outlen bytes from the sender's output buffer (outbuf) into the
+ * receiver's input buffer (scb_inbuf of the SCB at scb), at most that which the
+ * input buffer holds (scb_inlen).  Leave the byte count in copied.
+ *
+ * If start_label and end_label are given, define them as global labels around
+ * the copy loop.
+ *
+ * XXX: the copy also advances outbuf, so the macro clobbers one of its inputs.
+ */
+	.macro	SWITCHER_COPY scb, outbuf, outlen, copied, start_label=, \
+	    end_label=
+	clc	ct4, SCB_INBUF(\scb)
+	cld	t5, SCB_INLEN(\scb)
+
+	sub	t3, \outlen, t5
+	mv	\copied, t5
+	bgez	t3, .Lcopy_loop
+	mv	t5, \outlen
+	mv	\copied, \outlen
+
+	.ifnb \start_label
+SWITCHER_LABEL(\start_label)
+	.endif
+.Lcopy_loop:
+	clc	ct2, 0(\outbuf)
+	csc	ct2, 0(ct4)
+	cincoffset	\outbuf, \outbuf, CHERICAP_SIZE
+	cincoffset	ct4, ct4, CHERICAP_SIZE
+	addi	t5, t5, -CHERICAP_SIZE
+	bgtz	t5, .Lcopy_loop
+	.ifnb \end_label
+SWITCHER_LABEL(\end_label)
+	.endif
+	.endm
+
+/*
+ * Zero every register that could leak another process's values, and return.
+ * Leave a0 and t0, which hold the return value and the error flag, and ra and
+ * sp, which have already been set to the values of the code we return to.
+ *
+ * XXX: We should use cclear here, but until it's supported in QEMU, zero
+ * the registers one by one.
+ */
+	.macro	SWITCHER_RETURN
+	li	x3, 0
+	li	x4, 0
+	li	x6, 0
+	li	x7, 0
+	li	x8, 0
+	li	x9, 0
+	li	x11, 0
+	li	x12, 0
+	li	x13, 0
+	li	x14, 0
+	li	x15, 0
+	li	x16, 0
+	li	x17, 0
+	li	x18, 0
+	li	x19, 0
+	li	x20, 0
+	li	x21, 0
+	li	x22, 0
+	li	x23, 0
+	li	x24, 0
+	li	x25, 0
+	li	x26, 0
+	li	x27, 0
+	li	x28, 0
+	li	x29, 0
+	li	x30, 0
+	li	x31, 0
+
+	cret
+	.endm
+#endif /* LOCORE */
+
 #endif /* !_MACHINE_SWITCHER_H_ */
