@@ -84,11 +84,10 @@
  *
  * If start_label and end_label are given, define them as global labels around
  * the copy loop.
- *
- * XXX: the copy also advances outbuf, so the macro clobbers one of its inputs.
  */
 	.macro	SWITCHER_COPY scb, outbuf, outlen, copied, start_label=, \
 	    end_label=
+	cmove	ct1, \outbuf
 	clc	ct4, SCB_INBUF(\scb)
 	cld	t5, SCB_INLEN(\scb)
 
@@ -102,9 +101,9 @@
 SWITCHER_LABEL(\start_label)
 	.endif
 .Lcopy_loop:
-	clc	ct2, 0(\outbuf)
+	clc	ct2, 0(ct1)
 	csc	ct2, 0(ct4)
-	cincoffset	\outbuf, \outbuf, CHERICAP_SIZE
+	cincoffset	ct1, ct1, CHERICAP_SIZE
 	cincoffset	ct4, ct4, CHERICAP_SIZE
 	addi	t5, t5, -CHERICAP_SIZE
 	bgtz	t5, .Lcopy_loop
