@@ -946,6 +946,38 @@ CHERIBSDTEST(colocation_cocall_bad_buffer,
 	cheribsdtest_success();
 }
 
+static void
+bad_target_cocall(void *target, const char *what)
+{
+	intcap_t buf = 0;
+
+	if (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)) != -1)
+		cheribsdtest_failure_errx("cocall to %s target succeeded",
+		    what);
+
+	if (errno != EINVAL)
+		cheribsdtest_failure_errx("cocall to %s target failed with "
+		    "errno %d, want EINVAL", what, errno);
+}
+
+CHERIBSDTEST(colocation_cocall_bad_target,
+    "Check that a cocall to an invalid target fails with EINVAL",
+    .ct_xfail_reason =
+	"The switchers unseal the target without checking it, so the caller "
+	"is killed with SIGPROT")
+{
+	intcap_t buf = 0;
+
+	if (cosetup(COSETUP_COCALL) != 0)
+		cheribsdtest_failure_err("cosetup");
+
+	bad_target_cocall(&buf, "an unsealed");
+	bad_target_cocall(cheri_seal(&buf, get_sealcap()), "a wrongly sealed");
+	bad_target_cocall(NULL, "a NULL");
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_PID_REPLY_SERVICE	"colocation_pid_reply"
 
 static void __dead2
