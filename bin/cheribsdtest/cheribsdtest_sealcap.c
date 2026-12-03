@@ -32,7 +32,7 @@
 
 #include "cheribsdtest.h"
 
-static void * __capability
+void * __capability
 get_sealcap(void)
 {
 	void * __capability sealcap;
