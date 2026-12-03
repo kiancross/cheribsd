@@ -46,13 +46,6 @@
  * The switchercb is pointed to by c29 (caller) and, later on, c8 (callee).
  */
 
-#define	SWITCHER_ENTRY(sym)					\
-	.section .rodata; .globl sym; .type sym,@object; .align 4; sym: .cfi_startproc; BTI_C
-
-/* A point in the switcher that the kernel looks up by name. */
-#define	SWITCHER_LABEL(x)					\
-	.globl x; .type x,@object; x:
-
 SWITCHER_ENTRY(switcher_cocall)
 	/*
 	 * Save the caller's CPU context in the caller's control block.
@@ -179,76 +172,13 @@ SWITCHER_ENTRY(switcher_cocall)
 	/*
 	 * Restore the callee's context.
 	 */
-	ldr	c10, SCB_CSP(c8)
-	mov	csp, c10
-	ldr	c30, SCB_CRA(c8)
-
-#ifdef can_build_now
-	ldr	q8, SCB_Q9(c8)
-	ldr	q9, SCB_Q9(c8)
-	ldr	q10, SCB_Q10(c8)
-	ldr	q11, SCB_Q11(c8)
-	ldr	q12, SCB_Q12(c8)
-	ldr	q13, SCB_Q13(c8)
-	ldr	q14, SCB_Q14(c8)
-	ldr	q15, SCB_Q15(c8)
-#else
-	add	c9, c8, #3*CHERICAP_SIZE
-	# XXX: Won't compile if the immediate is #0, that's why we need the line above
-	ldr	q8, [c9, #1*CHERICAP_SIZE]
-	ldr	q9, [c9, #2*CHERICAP_SIZE]
-	ldr	q10, [c9, #3*CHERICAP_SIZE]
-	ldr	q11, [c9, #4*CHERICAP_SIZE]
-	ldr	q12, [c9, #5*CHERICAP_SIZE]
-	ldr	q13, [c9, #6*CHERICAP_SIZE]
-	ldr	q14, [c9, #7*CHERICAP_SIZE]
-	ldr	q15, [c9, #8*CHERICAP_SIZE]
-#endif
-	ldr	x10, SCB_FPCR(c8);
-	msr	FPCR, x10
-	ldr	x10, SCB_FPSR(c8);
-	msr	FPSR, x10
-
-	ldr	c19, SCB_C19(c8)
-	ldr	c20, SCB_C20(c8)
-	ldr	c21, SCB_C21(c8)
-	ldr	c22, SCB_C22(c8)
-	ldr	c23, SCB_C23(c8)
-	ldr	c24, SCB_C24(c8)
-	ldr	c25, SCB_C25(c8)
-	ldr	c26, SCB_C26(c8)
-	ldr	c27, SCB_C27(c8)
-	ldr	c28, SCB_C28(c8)
-
-	/*
-	 * Restore CTPIDR_EL0, the TLS pointer.
-	 */
-	ldr	c10, SCB_TLS(c8)
-	msr	CTPIDR_EL0, c10
+	SWITCHER_RESTORE c8
 
 	/*
 	 * Copy the caller's output buffer into the callee's input buffer.
 	 */
-	ldr	c12, SCB_INBUF(c8)
-	ldr	x13, SCB_INLEN(c8)
-
-	/*
-	 * Compare buffer sizes, put the smaller one into x13.
-	 */
-	sub	x11, x4, x13
-	cmp	x11, #0
-	bge	.Lhave_copy_len
-	mov	x13, x4
-.Lhave_copy_len:
-	mov	x14, x13
-
-SWITCHER_LABEL(switcher_cocall_copy_start)
-.Lcopy_loop:
-	add	x13, x13, #-16
-	ldr	c11, [c3, x13]
-	str	c11, [c12, x13]
-	cbnz	x13, .Lcopy_loop
-SWITCHER_LABEL(switcher_cocall_copy_end)
+	SWITCHER_COPY c8, c3, x4, x14, switcher_cocall_copy_start, \
+	    switcher_cocall_copy_end
 
 	/*
 	 * We're returning success; clear the carry flag.
@@ -257,32 +187,7 @@ SWITCHER_LABEL(switcher_cocall_copy_end)
 	adds	x0, x0, x0
 	mov	x0, x14
 .Lreturn:
-	/* Preserve x0, which is our return value. */
-	mov	x1, 0
-	mov	x2, 0
-	mov	x3, 0
-	mov	x4, 0
-	mov	x5, 0
-	mov	x6, 0
-	mov	x7, 0
-	mov	x8, 0
-	mov	x9, 0
-	mov	x11, 0
-	mov	x12, 0
-	mov	x13, 0
-	mov	x14, 0
-	mov	x15, 0
-	mov	x16, 0
-	mov	x17, 0
-	mov	x18, 0
-	/* Preserve x19-x28, restored from callee's SCB. */
-	mov	x29, 0
-	/* Preserve x30 (lr) and csp, restored from callee's SCB. */
-
-	/*
-	 * "Return" to the callee, or to the caller if returning an error.
-	 */
-	rets	c30
+	SWITCHER_RETURN
 .Llock_busy:
 	/*
 	 * The spinlock is already taken.  Or is it?

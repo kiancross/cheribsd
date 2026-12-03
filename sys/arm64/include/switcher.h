@@ -67,4 +67,132 @@
 #define	SCB_FPCR(X)		[X, #31*CHERICAP_SIZE]
 #define	SCB_FPSR(X)		[X, #32*CHERICAP_SIZE]
 
+#ifdef LOCORE
+#define	SWITCHER_ENTRY(sym)					\
+	.section .rodata; .globl sym; .type sym,@object; .align 4; sym: .cfi_startproc; BTI_C
+
+/* A point in the switcher that the kernel looks up by name. */
+#define	SWITCHER_LABEL(x)					\
+	.globl x; .type x,@object; x:
+
+/*
+ * The macros below overwrite only the scratch registers (x9-x13) and their
+ * outputs, so a switcher can not rely on said registers keeping their values
+ * across a macro.
+ */
+
+/*
+ * Restore the context that the switcher saved in the SCB at scb: csp, cra,
+ * q8-q15, FPCR, FPSR, c19-c28, and the TLS pointer.
+ */
+	.macro	SWITCHER_RESTORE scb
+	ldr	c10, SCB_CSP(\scb)
+	mov	csp, c10
+	ldr	c30, SCB_CRA(\scb)
+
+#ifdef can_build_now
+	ldr	q8, SCB_Q9(\scb)
+	ldr	q9, SCB_Q9(\scb)
+	ldr	q10, SCB_Q10(\scb)
+	ldr	q11, SCB_Q11(\scb)
+	ldr	q12, SCB_Q12(\scb)
+	ldr	q13, SCB_Q13(\scb)
+	ldr	q14, SCB_Q14(\scb)
+	ldr	q15, SCB_Q15(\scb)
+#else
+	add	c9, \scb, #3*CHERICAP_SIZE
+	# XXX: Won't compile if the immediate is #0, that's why we need the line above
+	ldr	q8, [c9, #1*CHERICAP_SIZE]
+	ldr	q9, [c9, #2*CHERICAP_SIZE]
+	ldr	q10, [c9, #3*CHERICAP_SIZE]
+	ldr	q11, [c9, #4*CHERICAP_SIZE]
+	ldr	q12, [c9, #5*CHERICAP_SIZE]
+	ldr	q13, [c9, #6*CHERICAP_SIZE]
+	ldr	q14, [c9, #7*CHERICAP_SIZE]
+	ldr	q15, [c9, #8*CHERICAP_SIZE]
+#endif
+
+	ldr	x10, SCB_FPCR(\scb)
+	msr	FPCR, x10
+	ldr	x10, SCB_FPSR(\scb)
+	msr	FPSR, x10
+
+	ldr	c19, SCB_C19(\scb)
+	ldr	c20, SCB_C20(\scb)
+	ldr	c21, SCB_C21(\scb)
+	ldr	c22, SCB_C22(\scb)
+	ldr	c23, SCB_C23(\scb)
+	ldr	c24, SCB_C24(\scb)
+	ldr	c25, SCB_C25(\scb)
+	ldr	c26, SCB_C26(\scb)
+	ldr	c27, SCB_C27(\scb)
+	ldr	c28, SCB_C28(\scb)
+
+	ldr	c10, SCB_TLS(\scb)
+	msr	CTPIDR_EL0, c10
+	.endm
+
+/*
+ * Copy outlen bytes from the sender's output buffer (outbuf) into the
+ * receiver's input buffer (scb_inbuf of the SCB at scb), at most that which the
+ * input buffer holds (scb_inlen).  Leave the byte count in copied.
+ *
+ * If start_label and end_label are given, define them as global labels around
+ * the copy loop.
+ */
+	.macro	SWITCHER_COPY scb, outbuf, outlen, copied, start_label=, \
+	    end_label=
+	ldr	c12, SCB_INBUF(\scb)
+	ldr	x13, SCB_INLEN(\scb)
+
+	/* XXX: use csel */
+	sub	x11, \outlen, x13
+	cmp	x11, #0
+	bge	.Lhave_copy_len
+	mov	x13, \outlen
+.Lhave_copy_len:
+	mov	\copied, x13
+
+	.ifnb \start_label
+SWITCHER_LABEL(\start_label)
+	.endif
+.Lcopy_loop:
+	add	x13, x13, #-16
+	ldr	c11, [\outbuf, x13]
+	str	c11, [c12, x13]
+	cbnz	x13, .Lcopy_loop
+	.ifnb \end_label
+SWITCHER_LABEL(\end_label)
+	.endif
+	.endm
+
+/*
+ * Zero every register that could leak another process's values, and return.
+ * Leave x0, which holds the return value, and x10, x19-x28, x30, and csp,
+ * which have already been set to the values of the code we return to.
+ */
+	.macro	SWITCHER_RETURN
+	mov	x1, 0
+	mov	x2, 0
+	mov	x3, 0
+	mov	x4, 0
+	mov	x5, 0
+	mov	x6, 0
+	mov	x7, 0
+	mov	x8, 0
+	mov	x9, 0
+	mov	x11, 0
+	mov	x12, 0
+	mov	x13, 0
+	mov	x14, 0
+	mov	x15, 0
+	mov	x16, 0
+	mov	x17, 0
+	mov	x18, 0
+	mov	x29, 0
+
+	rets	c30
+	.endm
+#endif /* LOCORE */
+
 #endif /* !_MACHINE_SWITCHER_H_ */

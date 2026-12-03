@@ -45,13 +45,6 @@
 #define	caller	ct6
 #define	callee	ct0
 
-#define	SWITCHER_ENTRY(sym)					\
-	.text; .globl sym; .type sym,@object; .align 4; sym: .cfi_startproc
-
-/* A point in the switcher that the kernel looks up by name. */
-#define	SWITCHER_LABEL(x)					\
-	.globl x; .type x,@object; x:
-
 SWITCHER_ENTRY(switcher_cocall)
 	/*
 	 * Save the caller's stack pointer and return address (PCC)
@@ -148,77 +141,20 @@ SWITCHER_ENTRY(switcher_cocall)
 	/*
 	 * Restore the callee's context.
 	 */
-	clc	csp, SCB_CSP(callee)
-	clc	cra, SCB_CRA(callee)
+	SWITCHER_RESTORE callee
 
 	/*
 	 * Copy the caller's output buffer into the callee's input buffer.
 	 *
 	 * XXX: Could use some optimization.
 	 */
-	clc	ct4, SCB_INBUF(callee)
-	cld	t5, SCB_INLEN(callee)
-
-	/*
-	 * Compare buffer sizes, put the smaller one into t5.
-	 */
-	sub	t3, a4, t5
-	mv	a0, t5
-	bgez	t3, .Lcopy_loop
-	mv	t5, a4
-	mv	a0, a4
-
-SWITCHER_LABEL(switcher_cocall_copy_start)
-.Lcopy_loop:
-	clc	ct2, 0(ca3)
-	csc	ct2, 0(ct4)
-	cincoffset ca3, ca3, CHERICAP_SIZE
-	cincoffset ct4, ct4, CHERICAP_SIZE
-	addi	t5, t5, -CHERICAP_SIZE
-	bgtz	t5, .Lcopy_loop
-SWITCHER_LABEL(switcher_cocall_copy_end)
+	SWITCHER_COPY callee, ca3, a4, a0, switcher_cocall_copy_start, \
+	    switcher_cocall_copy_end
 
 	li	t0, 0
 
 .Lreturn:
-	/*
-	 * XXX: We should use cclear here, but until it's supported in qemu, let's just...
-	 */
-	/* Preserve x1 (ra), and x2 (sp). */
-	li x3, 0
-	li x4, 0
-	/* Preserve x5 (t0), used for errno (XXX). */
-	li x6, 0
-	li x7, 0
-	li x8, 0
-	li x9, 0
-	/* Preserve x10 (a0), which is our return value. */
-	li x11, 0
-	li x12, 0
-	li x13, 0
-	li x14, 0
-	li x15, 0
-	li x16, 0
-	li x17, 0
-	li x18, 0
-	li x19, 0
-	li x20, 0
-	li x21, 0
-	li x22, 0
-	li x23, 0
-	li x24, 0
-	li x25, 0
-	li x26, 0
-	li x27, 0
-	li x28, 0
-	li x29, 0
-	li x30, 0
-	li x31, 0
-
-	/*
-	 * "Return" to the callee, or to the caller if returning an error.
-	 */
-	cret
+	SWITCHER_RETURN
 .Llock_busy:
 	/*
 	 * The spinlock is already taken.  Or is it?
@@ -253,8 +189,7 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 	csd	zero, SCB_BORROWER_TD(caller)
 	csc	cnull, SCB_TARGET_SCB(caller)
 
-	clc	csp, SCB_CSP(caller)
-	clc	cra, SCB_CRA(caller)
+	SWITCHER_RESTORE caller
 
 	li	t0, 1
 	j	.Lreturn
