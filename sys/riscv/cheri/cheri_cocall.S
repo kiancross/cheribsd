@@ -104,10 +104,12 @@ SWITCHER_ENTRY(switcher_cocall)
 	 * our SCB's address from the lock, sees the registers saved above,
 	 * even if the reply runs on another CPU.
 	 */
+SWITCHER_LABEL(switcher_cocall_lock_start)
 	clr.c.aq	ct1, SCB_CALLER_SCB(callee)
 	cgettag	t2, ct1
 	bnez	t2, .Llock_busy
 	csc.c.rl	t3, caller, SCB_CALLER_SCB(callee)
+SWITCHER_LABEL(switcher_cocall_lock_end)
 	bnez	t3, .Ltake_lock
 
 	/*
@@ -192,6 +194,20 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 
 	SWITCHER_RESTORE caller
 
+	li	t0, 1
+	j	.Lreturn
+
+SWITCHER_LABEL(switcher_cocall_lock_onfault)
+	/*
+	 * The kernel resumes here when taking the lock faults because the
+	 * callee's SCB is not mapped, such as when this process inherited the
+	 * target across fork().  The caller's registers are still its own, so
+	 * the only undo is to clear scb_target_scb, which would otherwise keep
+	 * pointing to an unmapped SCB.
+	 */
+	csc	cnull, SCB_TARGET_SCB(caller)
+	li	a0, ENOLINK
+	/* Set t0 to 1, so that the libc stub returns the error. */
 	li	t0, 1
 	j	.Lreturn
 

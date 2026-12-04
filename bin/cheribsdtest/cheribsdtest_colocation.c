@@ -1180,10 +1180,7 @@ CHERIBSDTEST(colocation_callee_exit_while_hosted,
 CHERIBSDTEST(colocation_cocall_after_fork,
     "Check that a cocall to a target inherited across fork() fails with "
     "ENOLINK",
-    .ct_child_func = pid_reply_callee,
-    .ct_xfail_reason =
-	"fork() leaves the callee's SCB out of the child's address space, so "
-	"the child's cocall faults in the switcher and the child gets SIGSEGV")
+    .ct_child_func = pid_reply_callee)
 {
 	void *target;
 	intcap_t buf = 0;
