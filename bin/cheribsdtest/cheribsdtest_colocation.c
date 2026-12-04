@@ -1177,6 +1177,62 @@ CHERIBSDTEST(colocation_callee_exit_while_hosted,
 	}
 }
 
+CHERIBSDTEST(colocation_cocall_after_fork,
+    "Check that a cocall to a target inherited across fork() fails with "
+    "ENOLINK",
+    .ct_child_func = pid_reply_callee,
+    .ct_xfail_reason =
+	"fork() leaves the callee's SCB out of the child's address space, so "
+	"the child's cocall faults in the switcher and the child gets SIGSEGV")
+{
+	void *target;
+	intcap_t buf = 0;
+	pid_t callee, child;
+	int status;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_PID_REPLY_SERVICE, callee);
+
+	child = fork();
+	if (child == -1)
+		cheribsdtest_failure_err("fork");
+
+	/*
+	 * The child reports only through its exit status, with _exit(), so that
+	 * it neither writes a verdict nor runs the test process's atexit
+	 * handler.  A fault shows as EX_SOFTWARE, from the signal handler that
+	 * the child inherits from the test process.
+	 */
+	if (child == 0) {
+		/*
+		 * fork() leaves the parent's SCB out of the child's address
+		 * space, so the child needs an SCB of its own.
+		 */
+		if (cosetup(COSETUP_COCALL) != 0)
+			_exit(EX_OSERR);
+
+		if (cocall(target, &buf, sizeof(buf), &buf,
+		    sizeof(buf)) != -1 || errno != ENOLINK)
+			_exit(EXIT_FAILURE);
+
+		_exit(0);
+	}
+
+	if (waitpid(child, &status, 0) != child)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "child status 0x%x", status);
+
+	cheribsdtest_success();
+}
+
 /*
  * A test child normally reports its result through ccsp, a page that it
  * shares with the test process.  A coexec child is a new program with no
