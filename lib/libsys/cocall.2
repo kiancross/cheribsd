@@ -69,12 +69,14 @@ The
 argument is a sealed capability usually retrieved with
 .Xr colookup 2 .
 The
-.Fa outbuf ,
-.Fa inbuf ,
-.Fa outlen ,
+.Fa outbuf
+and
+.Fa inbuf
+arguments must be 16-byte aligned, and
+.Fa outlen
 and
 .Fa inlen
-values must be 8-byte aligned.
+must be multiples of 16.
 .Pp
 Before calling
 .Fn cocall
@@ -121,7 +123,7 @@ reach beyond the allocated memory.
 Basic usage example:
 .Bd -literal
 	void * __capability lookedup;
-	uint64_t buf[MAXBSIZE];
+	uint64_t buf[MAXBSIZE] __aligned(16);
 	ssize_t received;
 
 	error = cosetup(COSETUP_COCALL);
