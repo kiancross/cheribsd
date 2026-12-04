@@ -105,6 +105,12 @@ or the
 or
 .Fa outlen
 reach beyond the allocated memory.
+.It Bq Er EINVAL
+The
+.Fa outlen
+or
+.Fa inlen
+argument is not a multiple of 16.
 .El
 .Sh EXAMPLES
 Basic usage example:

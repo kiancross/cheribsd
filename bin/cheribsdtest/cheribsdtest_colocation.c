@@ -1035,10 +1035,7 @@ bad_length_cocall(void *target, size_t outlen, size_t inlen)
 CHERIBSDTEST(colocation_bad_length,
     "Check that a cocall or coaccept with a length that is not a multiple "
     "of 16 fails with EINVAL",
-    .ct_child_func = bad_length_callee,
-    .ct_xfail_reason =
-	"cocall() and coaccept() assert that each length is a multiple of 16, "
-	"so the process aborts instead of getting EINVAL")
+    .ct_child_func = bad_length_callee)
 {
 	void *target;
 	intcap_t buf = 0;

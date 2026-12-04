@@ -87,6 +87,11 @@
  * across a macro.
  */
 
+	.macro	BRANCH_IF_NOT_MULTIPLE_OF_16 reg, label
+	tst	\reg, #15
+	b.ne	\label
+	.endm
+
 /*
  * Save the context in the SCB at scb: csp, cra, q8-q15, FPCR, FPSR,
  * c19-c28, and the TLS pointer.
@@ -166,7 +171,8 @@
 /*
  * Copy outlen bytes from the sender's output buffer (outbuf) into the
  * receiver's input buffer (scb_inbuf of the SCB at scb), at most that which the
- * input buffer holds (scb_inlen).  Leave the byte count in copied.
+ * input buffer holds (scb_inlen).  Leave the byte count in copied.  Both
+ * lengths must be multiples of 16, which each switcher checks on entry.
  *
  * If start_label and end_label are given, define them as global labels around
  * the copy loop.

@@ -49,6 +49,10 @@
  */
 
 SWITCHER_ENTRY(switcher_cocall)
+	/* SWITCHER_COPY copies only multiples of 16 bytes. */
+	BRANCH_IF_NOT_MULTIPLE_OF_16 x4, .Linvalid_length
+	BRANCH_IF_NOT_MULTIPLE_OF_16 x6, .Linvalid_length
+
 	/*
 	 * Save the caller's CPU context in the caller's control block.
 	 *
@@ -139,6 +143,7 @@ SWITCHER_ENTRY(switcher_cocall)
 .Lreturn:
 	SWITCHER_RETURN
 
+.Linvalid_length:
 .Linvalid_target:
 	mov	x0, #EINVAL
 	SWITCHER_SET_ERROR_FLAG
