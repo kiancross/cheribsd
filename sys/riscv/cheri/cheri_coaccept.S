@@ -98,6 +98,15 @@ SWITCHER_ENTRY(switcher_coaccept)
 	bnez	t1, .Lhave_caller
 	fence	rw, w
 	csc	cnull, SCB_CALLER_SCB(callee)
+
+	/*
+	 * If a signal interrupts covacate(2), the kernel copies the user
+	 * registers into the handler's signal frame, so zero ct6 first.
+	 * Through the capability to the SCB, the handler could read
+	 * scb_target_unsealcap, which can unseal any target and seal any
+	 * capability as a target.
+	 */
+	cmove	callee, cnull
 	li	t0, SYS_covacate
 	ecall
 

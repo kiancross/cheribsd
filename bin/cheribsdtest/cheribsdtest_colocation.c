@@ -2617,11 +2617,7 @@ signal_in_coaccept_callee(void)
 CHERIBSDTEST(colocation_signal_in_coaccept,
     "Check that a signal to a callee waiting in coaccept() does not give its "
     "handler the switcher's capability to the callee's SCB",
-    .ct_child_func = signal_in_coaccept_callee,
-    .ct_xfail_reason =
-	"The coaccept switcher calls covacate(2) with its capability to the "
-	"callee's SCB still in a register, which the kernel copies into the "
-	"signal frame")
+    .ct_child_func = signal_in_coaccept_callee)
 {
 	pid_t callee;
 	int status;
