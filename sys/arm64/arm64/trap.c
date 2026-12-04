@@ -92,37 +92,25 @@ SYSCTL_INT(_machdep, OID_AUTO, log_user_cheri_exceptions, CTLFLAG_RWTUN,
 #define	colocation_trap_in_switcher(t, f, s)
 #endif
 
-#define	COCALL_OFFSET(x)	((x) - switcher_cocall)
-
 /*
- * A fault in the cocall switcher's copy loop comes from a bad buffer.  Resume
- * at switcher_cocall_copy_onfault, which backs out of the cocall and fails it
- * with error.
+ * If the fault at frame's PC is in a fault window, set the PC to the window's
+ * resume label and x0 to error, and return true.
  */
 static bool
 switcher_onfault(struct thread *td, struct trapframe *frame, const char *msg,
     int error)
 {
 #if __has_feature(capabilities)
-	const struct sysentvec *sv;
-	vm_offset_t addr, offset;
+	vm_offset_t resume;
 
 	if (!colocation_trap_in_switcher(td, frame, msg))
 		return (false);
 
-	sv = td->td_proc->p_sysent;
-	addr = (vm_offset_t)TRAPF_PC(frame);
-	if (addr < sv->sv_cocall_base ||
-	    addr >= sv->sv_cocall_base + szswitcher_cocall)
+	resume = colocation_fault_resume_pc(td, frame);
+	if (resume == 0)
 		return (false);
 
-	offset = addr - sv->sv_cocall_base;
-	if (offset < COCALL_OFFSET(switcher_cocall_copy_start) ||
-	    offset >= COCALL_OFFSET(switcher_cocall_copy_end))
-		return (false);
-
-	frame->tf_elr = frame->tf_elr - offset +
-	    COCALL_OFFSET(switcher_cocall_copy_onfault);
+	frame->tf_elr = cheri_setaddress(frame->tf_elr, resume);
 	frame->tf_x[0] = error;
 	return (true);
 #else

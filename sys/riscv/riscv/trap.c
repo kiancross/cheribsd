@@ -79,8 +79,6 @@
 #include <sys/dtrace_bsd.h>
 #endif
 
-#define	COCALL_OFFSET(x)	((x) - switcher_cocall)
-
 #if !__has_feature(capabilities)
 #define	colocation_trap_in_switcher(t, f, s)
 #endif
@@ -113,37 +111,30 @@ static void db_show_frame_td(struct thread *, struct trapframe *);
 #define db_show_frame_td(t, f)
 #endif
 
+/*
+ * If the fault at tf's PC is in a fault window, set the PC to the window's
+ * resume label and a0 to error, and return true.
+ */
 static bool
 switcher_onfault(struct thread *td, struct trapframe *tf, const char *msg,
     int error)
 {
 #if __has_feature(capabilities)
-	const struct sysentvec *sv;
-	vm_offset_t addr, offset;
-	int onfault;
+	vm_offset_t resume;
 
 	if (!colocation_trap_in_switcher(td, tf, msg))
 		return (false);
 
-	sv = td->td_proc->p_sysent;
-	addr = TRAPF_PC(tf);
-	onfault = -1;
+	resume = colocation_fault_resume_pc(td, tf);
+	if (resume == 0)
+		return (false);
 
-	if (addr >= sv->sv_cocall_base && addr < sv->sv_cocall_base +
-	    szswitcher_cocall) {
-		offset = addr - sv->sv_cocall_base;
-		if (offset >= COCALL_OFFSET(switcher_cocall_copy_start) &&
-		    offset < COCALL_OFFSET(switcher_cocall_copy_end))
-			onfault = COCALL_OFFSET(switcher_cocall_copy_onfault);
-	}
-
-	if (onfault != -1) {
-		tf->tf_sepc = tf->tf_sepc - offset + onfault;
-		tf->tf_a[0] = error;
-		return (true);
-	}
-#endif
+	tf->tf_sepc = cheri_setaddress(tf->tf_sepc, resume);
+	tf->tf_a[0] = error;
+	return (true);
+#else
 	return (false);
+#endif
 }
 
 static __inline void
