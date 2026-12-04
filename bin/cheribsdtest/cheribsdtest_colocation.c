@@ -2722,11 +2722,7 @@ signal_in_coaccept_callee(void)
 CHERIBSDTEST(colocation_signal_in_coaccept,
     "Check that the signal frame of a callee waiting in coaccept() holds no "
     "unsealed capability to its SCB",
-    .ct_child_func = signal_in_coaccept_callee,
-    .ct_xfail_reason =
-	"The coaccept switcher calls covacate(2) with its unsealed capability "
-	"to the callee's SCB still in a register, and the kernel copies that "
-	"register into the signal frame, where the handler can read it")
+    .ct_child_func = signal_in_coaccept_callee)
 {
 	pid_t callee;
 	int status;
