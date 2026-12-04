@@ -35,6 +35,7 @@
 #include "assym.inc"
 
 #include <sys/elf_common.h>
+#include <sys/errno.h>
 #include <sys/syscall.h>
 
 #include <machine/asm.h>
@@ -53,6 +54,10 @@
  */
 
 SWITCHER_ENTRY(switcher_coaccept)
+	/* SWITCHER_COPY copies only multiples of 16 bytes. */
+	BRANCH_IF_NOT_MULTIPLE_OF_16 x4, .Linvalid_length
+	BRANCH_IF_NOT_MULTIPLE_OF_16 x6, .Linvalid_length
+
 	/*
 	 * Save the callee's CPU context in the callee's control block.
 	 *
@@ -129,7 +134,13 @@ SWITCHER_ENTRY(switcher_coaccept)
 	SWITCHER_CLEAR_ERROR_FLAG
 	mov	x0, x14
 
+.Lreturn:
 	SWITCHER_RETURN
+
+.Linvalid_length:
+	mov	x0, #EINVAL
+	SWITCHER_SET_ERROR_FLAG
+	b	.Lreturn
 END(switcher_coaccept)
 
 eswitcher_coaccept:

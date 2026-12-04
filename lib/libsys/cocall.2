@@ -126,6 +126,12 @@ argument is not a capability from
 .Xr colookup 2
 or
 .Xr coregister 2 .
+.It Bq Er EINVAL
+The
+.Fa outlen
+or
+.Fa inlen
+argument is not a multiple of 16.
 .It Bq Er EFAULT
 The memory that
 .Fa outbuf
