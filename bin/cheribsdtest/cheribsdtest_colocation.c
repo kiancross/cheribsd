@@ -897,6 +897,96 @@ CHERIBSDTEST(colocation_cocall_bad_target,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_BAD_LENGTH_SERVICE	"colocation_bad_length"
+#define	BAD_LENGTH	8
+
+static void
+bad_length_coaccept(size_t outlen, size_t inlen)
+{
+	intcap_t buf = 0;
+
+	if (coaccept(NULL, &buf, outlen, &buf, inlen) != -1)
+		errx(EX_SOFTWARE, "coaccept with output length %zu and "
+		    "input length %zu succeeded", outlen, inlen);
+
+	if (errno != EINVAL)
+		errx(EX_SOFTWARE, "coaccept with output length %zu and "
+		    "input length %zu failed with errno %d, want EINVAL",
+		    outlen, inlen, errno);
+}
+
+static void __dead2
+bad_length_callee(void)
+{
+	intcap_t buf = 0;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	bad_length_coaccept(BAD_LENGTH, sizeof(buf));
+	bad_length_coaccept(sizeof(buf), BAD_LENGTH);
+
+	if (coregister(COLOCATION_BAD_LENGTH_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/* Only the good cocall reaches the callee, so reply to it. */
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "second coaccept returned");
+}
+
+static void
+bad_length_cocall(void *target, size_t outlen, size_t inlen)
+{
+	intcap_t buf = 0;
+
+	if (cocall(target, &buf, outlen, &buf, inlen) != -1)
+		cheribsdtest_failure_errx("cocall with output length %zu and "
+		    "input length %zu succeeded", outlen, inlen);
+
+	if (errno != EINVAL)
+		cheribsdtest_failure_errx("cocall with output length %zu and "
+		    "input length %zu failed with errno %d, want EINVAL",
+		    outlen, inlen, errno);
+}
+
+CHERIBSDTEST(colocation_bad_length,
+    "Check that a cocall or coaccept with a length that is not a multiple "
+    "of 16 fails with EINVAL",
+    .ct_child_func = bad_length_callee,
+    .ct_xfail_reason =
+	"cocall() and coaccept() assert that each length is a multiple of 16, "
+	"so the process aborts instead of getting EINVAL")
+{
+	void *target;
+	intcap_t buf = 0;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	/*
+	 * If the callee's own coaccept() checks fail, it exits without
+	 * registering, and wait_for_service() fails.
+	 */
+	target = wait_for_service(COLOCATION_BAD_LENGTH_SERVICE, pid);
+
+	bad_length_cocall(target, BAD_LENGTH, sizeof(buf));
+	bad_length_cocall(target, sizeof(buf), BAD_LENGTH);
+
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_PID_REPLY_SERVICE	"colocation_pid_reply"
 
 static void __dead2
