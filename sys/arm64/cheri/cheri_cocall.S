@@ -71,6 +71,14 @@ SWITCHER_ENTRY(switcher_cocall)
 	unseal	c8, c2, c8		/* Unseal the callee control block */
 
 	/*
+	 * Return EINVAL if the target is not a capability sealed with the type
+	 * of a callee control block.  Unsealing such a target does not trap,
+	 * but gives an untagged capability.
+	 */
+	gctag	x10, c8
+	cbz	x10, .Linvalid_target
+
+	/*
 	 * Save the capability to the callee's control block in the caller
 	 * context.
 	 */
@@ -130,6 +138,12 @@ SWITCHER_ENTRY(switcher_cocall)
 	mov	x0, x14
 .Lreturn:
 	SWITCHER_RETURN
+
+.Linvalid_target:
+	mov	x0, #EINVAL
+	SWITCHER_SET_ERROR_FLAG
+	b	.Lreturn
+
 .Llock_busy:
 	/*
 	 * The spinlock is already taken.  Or is it?
