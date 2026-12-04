@@ -30,6 +30,7 @@
 
 #include "assym.inc"
 
+#include <sys/errno.h>
 #include <sys/syscall.h>
 #include <machine/asm.h>
 #include <machine/cherireg.h>
@@ -51,6 +52,10 @@
 #define	callee	ct6
 
 SWITCHER_ENTRY(switcher_coaccept)
+	/* SWITCHER_COPY copies only multiples of 16 bytes. */
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a4, .Linvalid_length
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a6, .Linvalid_length
+
 	/*
 	 * Save the callee's stack pointer and return address (PCC)
 	 * in the callee's control block.
@@ -128,7 +133,13 @@ SWITCHER_ENTRY(switcher_coaccept)
 
 	SWITCHER_CLEAR_ERROR_FLAG
 
+.Lreturn:
 	SWITCHER_RETURN
+
+.Linvalid_length:
+	li	a0, EINVAL
+	SWITCHER_SET_ERROR_FLAG
+	j	.Lreturn
 END(switcher_coaccept)
 
 eswitcher_coaccept:
