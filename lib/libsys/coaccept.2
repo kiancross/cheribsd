@@ -68,12 +68,14 @@ is not NULL, the capability it points at will be set to an opaque
 token that uniquely identifies the caller; the token can be passed to
 .Xr cocachedcallerpid 3 .
 The
-.Fa outbuf ,
-.Fa inbuf ,
-.Fa outlen ,
+.Fa outbuf
+and
+.Fa inbuf
+arguments must be 16-byte aligned, and
+.Fa outlen
 and
 .Fa inlen
-values must be 8-byte aligned.
+must be multiples of 16.
 .Pp
 Before calling those functions for the first time, one must call
 .Xr cosetup 2
