@@ -984,6 +984,32 @@ CHERIBSDTEST(colocation_bad_length,
 	cheribsdtest_success();
 }
 
+CHERIBSDTEST(colocation_captofd_wrong_type,
+    "Check that captofd(2) on a capability sealed with the wrong type fails "
+    "with EINVAL",
+    /*
+     * XXX: captofd(2) unseals the capability despite its wrong type, which
+     * clears the capability's tag, so the capability fault in finstall()
+     * panics the kernel.
+     */
+    .ct_check_skip = skip_known_panic,
+    .ct_xfail_reason = "captofd(2)'s type check never fires")
+{
+	intcap_t buf = 0;
+	void *cap;
+	int fd;
+
+	cap = cheri_seal(&buf, get_sealcap());
+	if (captofd(cap, &fd) != -1)
+		cheribsdtest_failure_errx("captofd(2) succeeded");
+
+	if (errno != EINVAL)
+		cheribsdtest_failure_errx("captofd(2) failed with errno %d, "
+		    "want EINVAL", errno);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_PID_REPLY_SERVICE	"colocation_pid_reply"
 
 static void __dead2
