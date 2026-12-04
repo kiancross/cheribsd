@@ -106,7 +106,10 @@ The callee is no longer available, usually because it exited.
 .It Bq Er EINVAL
 The
 .Fa target
-argument is invalid.
+argument is not a capability from
+.Xr colookup 2
+or
+.Xr coregister 2 .
 .It Bq Er EFAULT
 The
 .Fa inbuf
