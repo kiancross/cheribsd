@@ -721,6 +721,8 @@ static const struct switcher_fault_window {
 } switcher_fault_windows[] = {
 	{ switcher_cocall, switcher_cocall_copy_start,
 	    switcher_cocall_copy_end, switcher_cocall_copy_onfault },
+	{ switcher_cocall, switcher_cocall_lock_start,
+	    switcher_cocall_lock_end, switcher_cocall_lock_onfault },
 };
 
 /*
