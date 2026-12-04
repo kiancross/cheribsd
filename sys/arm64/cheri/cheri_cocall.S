@@ -103,6 +103,14 @@ SWITCHER_ENTRY(switcher_cocall)
 	unseal	c8, c2, c8		/* Unseal the callee control block */
 
 	/*
+	 * Return EINVAL if the target is not a capability sealed with the type
+	 * of a callee control block.  Unsealing such a target does not trap,
+	 * but gives an untagged capability.
+	 */
+	gctag	x10, c8
+	cbz	x10, .Linvalid_target
+
+	/*
 	 * Save the capability to the callee's control block in the caller
 	 * context.
 	 */
@@ -183,6 +191,12 @@ SWITCHER_ENTRY(switcher_cocall)
 	 */
 	clrex		/* Do not return to user code with the monitor armed */
 	gcoff	x0, c9
+	subs	x0, x0, #0
+	b	.Lreturn
+
+.Linvalid_target:
+	mov	x0, #EINVAL
+	/* Set the carry flag, so that the libc stub returns the error. */
 	subs	x0, x0, #0
 	b	.Lreturn
 

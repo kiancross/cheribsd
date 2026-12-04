@@ -883,10 +883,7 @@ bad_target_cocall(void *target, const char *what)
 }
 
 CHERIBSDTEST(colocation_cocall_bad_target,
-    "Check that a cocall to an invalid target fails with EINVAL",
-    .ct_xfail_reason =
-	"The switchers unseal the target without checking it, so the caller "
-	"is killed with SIGPROT")
+    "Check that a cocall to an invalid target fails with EINVAL")
 {
 	intcap_t buf = 0;
 

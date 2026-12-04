@@ -72,6 +72,14 @@ SWITCHER_ENTRY(switcher_cocall)
 	cunseal	callee, ca2, callee		/* Unseal the callee control block */
 
 	/*
+	 * Return EINVAL if the target is not a capability sealed with the type
+	 * of a callee control block.  Unsealing such a target does not trap,
+	 * but gives an untagged capability.
+	 */
+	cgettag	t1, callee
+	beqz	t1, .Linvalid_target
+
+	/*
 	 * Save the capability to the callee's control block in the caller
 	 * context.
 	 */
@@ -149,6 +157,12 @@ SWITCHER_ENTRY(switcher_cocall)
 	 * No: length zero means we need to return error encoded as offset.
 	 */
 	cgetoffset	a0, ct1
+	li	t0, 1
+	j	.Lreturn
+
+.Linvalid_target:
+	li	a0, EINVAL
+	/* Set t0 to 1, so that the libc stub returns the error. */
 	li	t0, 1
 	j	.Lreturn
 

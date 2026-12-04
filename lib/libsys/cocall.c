@@ -49,7 +49,6 @@ cocall(void * __capability target,
 
 	_trace_cocall((ptraddr_t)target, outlen, inlen);
 
-	assert(target != NULL);
 	if (outbuf != NULL) {
 		assert(__builtin_is_aligned(outbuf, sizeof(void * __capability)));
 		assert(__builtin_is_aligned(outlen, sizeof(void * __capability)));
