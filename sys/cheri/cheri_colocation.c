@@ -1377,10 +1377,10 @@ sys_captofd(struct thread *td, struct captofd_args *uap)
 		COLOCATION_DEBUG("unsealed fcap %#lp; returning EINVAL", fcap);
 		return (EINVAL);
 	}
-	if (cheri_gettype(fcap) == cheri_gettype(capfd_sealcap)) {
-		COLOCATION_DEBUG("fcap %#lp type %lu != %#lp type %lu; returning EINVAL",
+	if (cheri_gettype(fcap) != (long)cheri_getaddress(capfd_sealcap)) {
+		COLOCATION_DEBUG("fcap %#lp type %ld != %ld; returning EINVAL",
 		    fcap, cheri_gettype(fcap),
-		    capfd_sealcap, cheri_gettype(capfd_sealcap));
+		    (long)cheri_getaddress(capfd_sealcap));
 		return (EINVAL);
 	}
 

@@ -986,14 +986,7 @@ CHERIBSDTEST(colocation_bad_length,
 
 CHERIBSDTEST(colocation_captofd_wrong_type,
     "Check that captofd(2) on a capability sealed with the wrong type fails "
-    "with EINVAL",
-    /*
-     * XXX: captofd(2) unseals the capability despite its wrong type, which
-     * clears the capability's tag, so the capability fault in finstall()
-     * panics the kernel.
-     */
-    .ct_check_skip = skip_known_panic,
-    .ct_xfail_reason = "captofd(2)'s type check never fires")
+    "with EINVAL")
 {
 	intcap_t buf = 0;
 	void *cap;
