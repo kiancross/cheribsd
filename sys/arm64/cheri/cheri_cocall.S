@@ -99,10 +99,12 @@ SWITCHER_ENTRY(switcher_cocall)
 	 * from the lock, sees the registers saved above, even if the
 	 * reply runs on another CPU.
 	 */
+SWITCHER_LABEL(switcher_cocall_lock_start)
 	ldaxr	c9, SCB_CALLER_SCB(c8)
 	gctag	x10, c9
 	cbnz	x10, .Llock_busy
 	stlxr	w11, c29, SCB_CALLER_SCB(c8)
+SWITCHER_LABEL(switcher_cocall_lock_end)
 	cbnz	w11, .Ltake_lock
 
 	/*
@@ -165,6 +167,19 @@ SWITCHER_ENTRY(switcher_cocall)
 	 */
 	clrex		/* Do not return to user code with the monitor armed */
 	gcoff	x0, c9
+	SWITCHER_SET_ERROR_FLAG
+	b	.Lreturn
+
+SWITCHER_LABEL(switcher_cocall_lock_onfault)
+	/*
+	 * The kernel resumes here when taking the lock faults because the
+	 * callee's SCB is not mapped, such as when this process inherited the
+	 * target across fork().  The caller's registers are still its own, so
+	 * the only undo is to clear scb_target_scb, which would otherwise keep
+	 * pointing to an unmapped SCB.
+	 */
+	str	czr, SCB_TARGET_SCB(c29)
+	mov	x0, #ENOLINK
 	SWITCHER_SET_ERROR_FLAG
 	b	.Lreturn
 
