@@ -2577,6 +2577,88 @@ CHERIBSDTEST(colocation_signal_after_swap,
 	cheribsdtest_success();
 }
 
+static void
+signal_in_coaccept_handler(int sig __unused, siginfo_t *info __unused,
+    void *arg)
+{
+	const ucontext_t *uc = arg;
+	void *scb_register;
+
+	/*
+	 * Before it calls covacate(2), the coaccept switcher holds its
+	 * capability to the callee's SCB only in this register.
+	 */
+#if defined(__aarch64__)
+	scb_register = (void *)uc->uc_mcontext.mc_capregs.cap_x[29];
+#elif defined(__riscv)
+	scb_register = (void *)uc->uc_mcontext.mc_capregs.cp_ct[6];
+#else
+#error "what architecture is this?"
+#endif
+
+	_exit(cheri_gettag(scb_register) ? EX_SOFTWARE : 0);
+}
+
+static void __dead2
+signal_in_coaccept_callee(void)
+{
+	struct sigaction sa;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = signal_in_coaccept_handler;
+	sa.sa_flags = SA_SIGINFO;
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGUSR1, &sa, NULL) != 0)
+		err(EX_OSERR, "sigaction");
+
+	pid_reply_callee();
+}
+
+CHERIBSDTEST(colocation_signal_in_coaccept,
+    "Check that a signal to a callee waiting in coaccept() does not give its "
+    "handler the switcher's capability to the callee's SCB",
+    .ct_child_func = signal_in_coaccept_callee,
+    .ct_xfail_reason =
+	"The coaccept switcher calls covacate(2) with its capability to the "
+	"callee's SCB still in a register, which the kernel copies into the "
+	"signal frame")
+{
+	pid_t callee;
+	int status;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	(void)wait_for_service(COLOCATION_PID_REPLY_SERVICE, callee);
+
+	/*
+	 * A signal that arrived before the callee was waiting in coaccept()
+	 * could find one of the callee's own capabilities in c29 (ct6 on
+	 * RISC-V), and so fail the test.
+	 */
+	while (!is_asleep_in(callee, "covacate"))
+		usleep(1000);
+
+	if (kill(callee, SIGUSR1) != 0)
+		cheribsdtest_failure_err("kill");
+
+	/*
+	 * WNOWAIT leaves the callee a zombie, so its pid cannot be reused
+	 * before the atexit handler from wait_for_service() sends it SIGKILL.
+	 */
+	if (waitpid(callee, &status, WNOWAIT) != callee)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "callee status 0x%x", status);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_ONE_CALLEE_SERVICE	"colocation_one_callee_at_a_time"
 
 /*
