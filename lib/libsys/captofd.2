@@ -40,7 +40,7 @@
 .Sh SYNOPSIS
 .In unistd.h
 .Ft int
-.Fn captofd "void * _capability cap" "int *fdp"
+.Fn captofd "void * __capability cap" "int *fdp"
 .Sh DESCRIPTION
 The
 .Fn captofd
@@ -49,7 +49,6 @@ associated with it.
 .Pp
 The
 .Ar cap
-is a pointer to capability that will be filled in by
 is the sealed capability, obtained from
 .Xr capfromfd 2 .
 The
@@ -65,9 +64,9 @@ will fail if:
 .Bl -tag -width Er
 .It Bq Er EINVAL
 The
-.Fa fd
-argument
-is not valid.
+.Fa cap
+argument is not a capability from
+.Xr capfromfd 2 .
 .El
 .Sh SEE ALSO
 .Xr capfromfd 2
