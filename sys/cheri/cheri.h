@@ -198,6 +198,8 @@ void	init_linker_file_cap_relocs(const void *start_relocs,
  */
 struct trapframe;
 void	colocation_cleanup(struct thread *td);
+vm_offset_t	colocation_fault_resume_pc(struct thread *td,
+	    struct trapframe *trapframe);
 struct thread	*colocation_guest_home(struct thread *td);
 void	colocation_thread_exit(struct thread *td);
 bool	colocation_vacate_or_sleep(struct thread *td);

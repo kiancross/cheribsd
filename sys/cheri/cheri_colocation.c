@@ -62,6 +62,7 @@ __FBSDID("$FreeBSD$");
 #include <vm/vm_pageout.h>
 #include <vm/vm_map.h>
 
+#include <machine/md_var.h>
 #include <machine/pcb.h>
 #ifdef VFP
 #include <machine/vfp.h>
@@ -697,6 +698,67 @@ trap:
 		kdb_enter(KDB_WHY_CHERI, msg);
 #endif
 	return (true);
+}
+
+/*
+ * Fault windows: ranges of switcher instructions where a bad argument to the
+ * call can cause a fault.  When a fault's PC is at or after start and before
+ * end, the kernel resumes the switcher at resume, which fails the call,
+ * instead of sending the process a signal.  Each address is a label in the
+ * kernel's copy of the switcher, which exec_sysvec_init() copies into the
+ * shared page.
+ */
+static const struct switcher_fault_window {
+	const char	*switcher;
+	const char	*start;
+	const char	*end;
+	const char	*resume;
+} switcher_fault_windows[] = {
+	{ switcher_cocall, switcher_cocall_copy_start,
+	    switcher_cocall_copy_end, switcher_cocall_copy_onfault },
+};
+
+/*
+ * Return the address at which sv's shared page holds label, a label in the
+ * kernel's copy of switcher.
+ */
+static vm_offset_t
+switcher_user_address(const struct sysentvec *sv, const char *switcher,
+    const char *label)
+{
+	vm_offset_t base;
+
+	if (switcher == switcher_cocall)
+		base = sv->sv_cocall_base;
+	else
+		base = sv->sv_coaccept_base;
+	return (base + (label - switcher));
+}
+
+/*
+ * Return the PC at which to resume the switcher after td's fault at the PC in
+ * trapframe, or 0 if that PC is in no fault window.
+ */
+vm_offset_t
+colocation_fault_resume_pc(struct thread *td, struct trapframe *trapframe)
+{
+	const struct switcher_fault_window *w;
+	const struct sysentvec *sv;
+	vm_offset_t pc, start, end;
+	u_int i;
+
+	sv = td->td_proc->p_sysent;
+	pc = TRAPF_PC(trapframe);
+
+	for (i = 0; i < nitems(switcher_fault_windows); i++) {
+		w = &switcher_fault_windows[i];
+		start = switcher_user_address(sv, w->switcher, w->start);
+		end = switcher_user_address(sv, w->switcher, w->end);
+		if (pc >= start && pc < end)
+			return (switcher_user_address(sv, w->switcher,
+			    w->resume));
+	}
+	return (0);
 }
 
 
