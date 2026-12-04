@@ -712,39 +712,75 @@ colocation_debug_switcher_trap(struct thread *td, struct trapframe *trapframe,
 #endif
 }
 
-#define	COCALL_OFFSET(x)	((x) - switcher_cocall)
+/*
+ * Fault windows: ranges of switcher instructions where a bad argument to the
+ * call can cause a fault.  When a fault's PC is at or after start and before
+ * end, the kernel resumes the switcher at resume, which fails the call,
+ * instead of sending the process a signal.  Each address is a label in the
+ * kernel's copy of the switcher, which exec_sysvec_init() copies into the
+ * shared page.
+ */
+static const struct switcher_fault_window {
+	const char	*switcher;
+	const char	*start;
+	const char	*end;
+	const char	*resume;
+} switcher_fault_windows[] = {
+	{ switcher_cocall, switcher_cocall_copy_start,
+	    switcher_cocall_copy_end, switcher_cocall_copy_onfault },
+};
 
 /*
- * A fault in the cocall switcher's copy loop comes from a bad buffer.  Resume
- * at switcher_cocall_copy_onfault, which backs out of the cocall and fails it
- * with error.
+ * Return the address at which sv's shared page holds label, a label in the
+ * kernel's copy of switcher.
+ */
+static vm_offset_t
+switcher_user_address(const struct sysentvec *sv, const char *switcher,
+    const char *label)
+{
+	vm_offset_t base;
+
+	if (switcher == switcher_cocall)
+		base = sv->sv_cocall_base;
+	else
+		base = sv->sv_coaccept_base;
+	return (base + (label - switcher));
+}
+
+/*
+ * If the fault at trapframe's PC is in a fault window, set the PC to the
+ * window's resume label and the first return register to error, and return
+ * true.
  */
 bool
 colocation_switcher_onfault(struct thread *td, struct trapframe *trapframe,
     int error)
 {
+	const struct switcher_fault_window *w;
 	const struct sysentvec *sv;
-	vm_offset_t addr, offset;
+	vm_offset_t pc, start, end;
+	u_int i;
 
 	if (!colocation_pc_in_switcher(td, trapframe))
 		return (false);
 
 	sv = td->td_proc->p_sysent;
-	addr = TRAPF_PC(trapframe);
-	if (addr < sv->sv_cocall_base ||
-	    addr >= sv->sv_cocall_base + sv->sv_cocall_len)
-		return (false);
+	pc = TRAPF_PC(trapframe);
 
-	offset = addr - sv->sv_cocall_base;
-	if (offset < COCALL_OFFSET(switcher_cocall_copy_start) ||
-	    offset >= COCALL_OFFSET(switcher_cocall_copy_end))
-		return (false);
+	for (i = 0; i < nitems(switcher_fault_windows); i++) {
+		w = &switcher_fault_windows[i];
+		start = switcher_user_address(sv, w->switcher, w->start);
+		end = switcher_user_address(sv, w->switcher, w->end);
+		if (pc < start || pc >= end)
+			continue;
 
-	/* The PC is the user's PCC: keep it and move only its address. */
-	TRAPF_PC(trapframe) = TRAPF_PC(trapframe) - offset +
-	    COCALL_OFFSET(switcher_cocall_copy_onfault);
-	TRAPF_RETVAL(trapframe) = error;
-	return (true);
+		/* The PC is the user's PCC: move only its address. */
+		TRAPF_PC(trapframe) = cheri_setaddress(TRAPF_PC(trapframe),
+		    switcher_user_address(sv, w->switcher, w->resume));
+		TRAPF_RETVAL(trapframe) = error;
+		return (true);
+	}
+	return (false);
 }
 
 
