@@ -50,6 +50,14 @@
 
 SWITCHER_ENTRY(switcher_cocall)
 	/*
+	 * SWITCHER_COPY copies 16 bytes at a time and stops only when no bytes
+	 * remain, so fail unless both lengths are multiples of 16.
+	 */
+	orr	x9, x4, x6
+	tst	x9, #15
+	b.ne	.Linvalid_length
+
+	/*
 	 * Save the caller's CPU context in the caller's control block.
 	 *
 	 * XXX: Make sure the IDC is cleared if we get a signal while here.
@@ -194,6 +202,7 @@ SWITCHER_ENTRY(switcher_cocall)
 	subs	x0, x0, #0
 	b	.Lreturn
 
+.Linvalid_length:
 .Linvalid_target:
 	mov	x0, #EINVAL
 	/* Set the carry flag, so that the libc stub returns the error. */

@@ -49,6 +49,14 @@
 
 SWITCHER_ENTRY(switcher_cocall)
 	/*
+	 * SWITCHER_COPY copies 16 bytes at a time and stops only when no bytes
+	 * remain, so fail unless both lengths are multiples of 16.
+	 */
+	or	t1, a4, a6
+	andi	t1, t1, 15
+	bnez	t1, .Linvalid_length
+
+	/*
 	 * Save the caller's stack pointer and return address (PCC)
 	 * in the caller's control block.
 	 *
@@ -160,6 +168,7 @@ SWITCHER_ENTRY(switcher_cocall)
 	li	t0, 1
 	j	.Lreturn
 
+.Linvalid_length:
 .Linvalid_target:
 	li	a0, EINVAL
 	/* Set t0 to 1, so that the libc stub returns the error. */

@@ -35,6 +35,7 @@
 #include "assym.inc"
 
 #include <sys/elf_common.h>
+#include <sys/errno.h>
 #include <sys/syscall.h>
 
 #include <machine/asm.h>
@@ -53,6 +54,14 @@
  */
 
 SWITCHER_ENTRY(switcher_coaccept)
+	/*
+	 * SWITCHER_COPY copies 16 bytes at a time and stops only when no bytes
+	 * remain, so fail unless both lengths are multiples of 16.
+	 */
+	orr	x9, x4, x6
+	tst	x9, #15
+	b.ne	.Linvalid_length
+
 	/*
 	 * Save the callee's CPU context in the callee's control block.
 	 *
@@ -165,7 +174,14 @@ SWITCHER_ENTRY(switcher_coaccept)
 	adds	x0, x0, x0
 	mov	x0, x14
 
+.Lreturn:
 	SWITCHER_RETURN
+
+.Linvalid_length:
+	mov	x0, #EINVAL
+	/* Set the carry flag, so that the libc stub returns the error. */
+	subs	x0, x0, #0
+	b	.Lreturn
 END(switcher_coaccept)
 
 eswitcher_coaccept:
