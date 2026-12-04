@@ -2673,6 +2673,98 @@ CHERIBSDTEST(colocation_signal_after_swap,
 	cheribsdtest_success();
 }
 
+static void
+signal_in_coaccept_handler(int sig __unused, siginfo_t *info __unused,
+    void *arg)
+{
+	const ucontext_t *uc = arg;
+	const uintcap_t *regs;
+	const void *cap;
+	void *code;
+	void *scbcap;
+	ptraddr_t scb_base, scb_top;
+	size_t i;
+
+	/* The thread already has an SCB, so this call returns it. */
+	if (_cosetup(COSETUP_COACCEPT, &code, &scbcap) != 0)
+		_exit(EX_OSERR);
+
+	scb_base = cheri_getbase(scbcap);
+	scb_top = cheri_gettop(scbcap);
+
+	regs = (const uintcap_t *)&uc->uc_mcontext.mc_capregs;
+	for (i = 0; i < sizeof(struct capregs) / sizeof(*regs); i++) {
+		cap = (const void *)regs[i];
+		if (cheri_gettag(cap) && !cheri_getsealed(cap) &&
+		    cheri_getbase(cap) < scb_top &&
+		    cheri_gettop(cap) > scb_base)
+			_exit(EX_SOFTWARE);
+	}
+
+	_exit(0);
+}
+
+static void __dead2
+signal_in_coaccept_callee(void)
+{
+	struct sigaction sa;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = signal_in_coaccept_handler;
+	sa.sa_flags = SA_SIGINFO;
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGUSR1, &sa, NULL) != 0)
+		err(EX_OSERR, "sigaction");
+
+	pid_reply_callee();
+}
+
+CHERIBSDTEST(colocation_signal_in_coaccept,
+    "Check that the signal frame of a callee waiting in coaccept() holds no "
+    "unsealed capability to its SCB",
+    .ct_child_func = signal_in_coaccept_callee,
+    .ct_xfail_reason =
+	"The coaccept switcher calls covacate(2) with its unsealed capability "
+	"to the callee's SCB still in a register, and the kernel copies that "
+	"register into the signal frame, where the handler can read it")
+{
+	pid_t callee;
+	int status;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	(void)wait_for_service(COLOCATION_PID_REPLY_SERVICE, callee);
+
+	/*
+	 * Wait until the callee sleeps in covacate(2), so that the signal frame
+	 * holds the registers of that call.  Before then, the callee's own code
+	 * has no unsealed capability to its SCB, and the switcher keeps one in
+	 * a register until just before the call.
+	 */
+	while (!is_asleep_in(callee, "covacate"))
+		usleep(1000);
+
+	if (kill(callee, SIGUSR1) != 0)
+		cheribsdtest_failure_err("kill");
+
+	/*
+	 * WNOWAIT leaves the callee a zombie, so its pid cannot be reused
+	 * before the atexit handler from wait_for_service() sends it SIGKILL.
+	 */
+	if (waitpid(callee, &status, WNOWAIT) != callee)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "callee status 0x%x", status);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_ONE_CALLEE_SERVICE	"colocation_one_callee_at_a_time"
 
 /*
