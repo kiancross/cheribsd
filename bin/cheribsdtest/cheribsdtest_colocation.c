@@ -3326,7 +3326,7 @@ colocation_switcher_cocall_fault_callee(void)
 }
 
 CHERIBSDTEST(colocation_switcher_cocall_fault,
-    "Check that a cocall whose copy faults restores the caller's "
+    "Check that a cocall whose copy faults preserves the caller's "
     "c19-c28, q8-q15, FPCR, FPSR, and CTPIDR_EL0",
     .ct_child_func = colocation_switcher_cocall_fault_callee,
     .ct_check_skip = SKIP_ARM64_COPY_FAULT,

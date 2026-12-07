@@ -135,15 +135,15 @@ SWITCHER_ENTRY(switcher_cocall)
 .Lcookie_done:
 
 	/*
-	 * Restore the callee's context.
-	 */
-	SWITCHER_RESTORE callee
-
-	/*
 	 * Copy the caller's output buffer into the callee's input buffer.
 	 */
 	SWITCHER_COPY callee, ca3, a4, a0, switcher_cocall_copy_start, \
 	    switcher_cocall_copy_end
+
+	/*
+	 * Restore the callee's context.
+	 */
+	SWITCHER_RESTORE callee
 
 	SWITCHER_CLEAR_ERROR_FLAG
 
@@ -188,8 +188,6 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 	/* Clear state in the caller's scb. */
 	csd	zero, SCB_BORROWER_TD(caller)
 	csc	cnull, SCB_TARGET_SCB(caller)
-
-	SWITCHER_RESTORE caller
 
 	SWITCHER_SET_ERROR_FLAG
 	j	.Lreturn
