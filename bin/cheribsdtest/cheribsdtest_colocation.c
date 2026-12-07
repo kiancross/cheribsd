@@ -3191,7 +3191,7 @@ _Static_assert(__offsetof(struct switcher_regset, ctpidr_el0) ==
 /* Defined in arm64/cheribsdtest_colocation_asm.S. */
 ssize_t	enter_switcher_with_markers(void *code, void *data,
 	    void *target_or_cookiep, const struct switcher_regset *markers,
-	    struct switcher_regset *values);
+	    struct switcher_regset *values, const void *outbuf);
 
 /* One byte for each GP marker and one for the CTPIDR_EL0 marker. */
 #define	SWITCHER_MARKER_BYTE_COUNT	(GP_MARKER_COUNT + 1)
@@ -3223,6 +3223,28 @@ check_switcher_regset(const struct switcher_regset *want,
 	check_scalar_marker("FPSR", want->fpsr, got->fpsr, across);
 	check_same_capability("CTPIDR_EL0", want->ctpidr_el0, got->ctpidr_el0,
 	    across);
+}
+
+/*
+ * The switcher returns EAGAIN until the callee waits in its first coaccept.
+ * Retry, as libc's cocall() does.
+ */
+static ssize_t
+cocall_with_markers(void *code, void *data, void *target,
+    const struct switcher_regset *markers, struct switcher_regset *values,
+    const void *outbuf)
+{
+	ssize_t ret;
+
+	for (;;) {
+		ret = enter_switcher_with_markers(code, data, target, markers,
+		    values, outbuf);
+
+		if (ret != -EAGAIN)
+			return (ret);
+
+		usleep(1000);
+	}
 }
 
 CHERIBSDTEST(colocation_switcher_cocall_direct,
@@ -3259,28 +3281,81 @@ CHERIBSDTEST(colocation_switcher_cocall_direct,
 
 		build_switcher_regset_markers(&markers, marker_bytes);
 
-		/*
-		 * The switcher returns EAGAIN until the worker waits in its
-		 * first coaccept.  Retry, as libc's cocall() does.
-		 */
-		for (;;) {
-			ret = enter_switcher_with_markers(cocall_code,
-			    cocall_data, target, &markers, &values);
-
-			if (ret != -EAGAIN)
-				break;
-
-			usleep(1000);
-		}
+		ret = cocall_with_markers(cocall_code, cocall_data, target,
+		    &markers, &values, NULL);
 
 		if (ret < 0)
 			cheribsdtest_failure_errc((int)-ret,
-			    "enter_switcher_with_markers");
+			    "cocall_with_markers");
 
 		check_switcher_regset(&markers, &values, "direct cocall");
 
 		cheribsdtest_success();
 	}
+}
+
+#define	COLOCATION_SWITCHER_FAULT_SERVICE	"colocation_switcher_fault"
+
+static void __dead2
+colocation_switcher_cocall_fault_callee(void)
+{
+	intcap_t buf = 0;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_SWITCHER_FAULT_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	if (coaccept(NULL, NULL, 0, &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "coaccept returned");
+}
+
+CHERIBSDTEST(colocation_switcher_cocall_fault,
+    "Check that a cocall whose copy faults restores the caller's "
+    "c19-c28, q8-q15, FPCR, FPSR, and CTPIDR_EL0",
+    .ct_child_func = colocation_switcher_cocall_fault_callee,
+    .ct_check_skip = SKIP_ARM64_COPY_FAULT,
+    .ct_xfail_reason = XFAIL_ARM64_COPY_FAULT)
+{
+	void *target;
+	void *cocall_code;
+	void *cocall_data;
+	struct switcher_regset markers;
+	struct switcher_regset values;
+	char marker_bytes[SWITCHER_MARKER_BYTE_COUNT];
+	intcap_t buf = 0;
+	ssize_t ret;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_SWITCHER_FAULT_SERVICE, pid);
+
+	if (_cosetup(COSETUP_COCALL, &cocall_code, &cocall_data) != 0)
+		cheribsdtest_failure_err("_cosetup");
+
+	build_switcher_regset_markers(&markers, marker_bytes);
+
+	/* The copy's load faults on an untagged output buffer. */
+	ret = cocall_with_markers(cocall_code, cocall_data, target, &markers,
+	    &values, cheri_cleartag(&buf));
+
+	/* EPROT shows that the cocall failed in its copy, not before it. */
+	if (ret != -EPROT)
+		cheribsdtest_failure_errx("cocall returned %zd, want %d", ret,
+		    -EPROT);
+
+	check_switcher_regset(&markers, &values, "a faulting cocall");
+
+	cheribsdtest_success();
 }
 
 /*
@@ -3318,7 +3393,7 @@ colocation_switcher_coaccept_direct_callee(void)
 	build_switcher_regset_markers(&response.markers, marker_bytes);
 
 	ret = enter_switcher_with_markers(coaccept_code, coaccept_data, NULL,
-	    &response.markers, &response.values);
+	    &response.markers, &response.values, NULL);
 
 	if (ret < 0)
 		errc(EX_OSERR, (int)-ret, "enter_switcher_with_markers");
