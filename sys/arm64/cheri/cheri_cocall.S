@@ -135,15 +135,15 @@ SWITCHER_ENTRY(switcher_cocall)
 .Lcookie_done:
 
 	/*
-	 * Restore the callee's context.
-	 */
-	SWITCHER_RESTORE c8
-
-	/*
 	 * Copy the caller's output buffer into the callee's input buffer.
 	 */
 	SWITCHER_COPY c8, c3, x4, x14, switcher_cocall_copy_start, \
 	    switcher_cocall_copy_end
+
+	/*
+	 * Restore the callee's context.
+	 */
+	SWITCHER_RESTORE c8
 
 	SWITCHER_CLEAR_ERROR_FLAG
 	mov	x0, x14
