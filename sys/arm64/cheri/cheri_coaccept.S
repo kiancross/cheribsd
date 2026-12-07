@@ -108,14 +108,14 @@ SWITCHER_ENTRY(switcher_coaccept)
 5:
 
 	/*
-	 * Restore the caller's context.
-	 */
-	SWITCHER_RESTORE c8
-
-	/*
 	 * Copy the callee's output buffer into the caller's input buffer.
 	 */
 	SWITCHER_COPY c8, c3, x4, x14
+
+	/*
+	 * Restore the caller's context.
+	 */
+	SWITCHER_RESTORE c8
 
 	/*
 	 * Zero out the caller's scb_target_scb and our scb_caller_scb,
