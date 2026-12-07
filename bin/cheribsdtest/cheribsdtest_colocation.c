@@ -49,6 +49,7 @@
 
 #include <err.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <kenv.h>
 #include <kvm.h>
 #include <libprocstat.h>
@@ -508,6 +509,82 @@ cocall_or_fail(void *target, void *send_buf, size_t send_size,
 	if ((size_t)received != recv_size)
 		cheribsdtest_failure_errx("reply is %zd bytes, want %zu",
 		    received, recv_size);
+}
+
+#define	COLOCATION_CAPTOFD_SAME_FILE_SERVICE	"colocation_captofd_same_file"
+
+struct captofd_same_file_message {
+	void	*cap;
+	int	error;
+};
+
+static void __dead2
+captofd_same_file_callee(void)
+{
+	struct captofd_same_file_message msg;
+	int fd;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_CAPTOFD_SAME_FILE_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	if (coaccept(NULL, NULL, 0, &msg, sizeof(msg)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	msg.error = 0;
+	if (captofd(msg.cap, &fd) != 0)
+		msg.error = errno;
+	else if (write(fd, "x", 1) != 1)
+		msg.error = errno;
+
+	if (coaccept(NULL, &msg, sizeof(msg), &msg, sizeof(msg)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "second coaccept returned");
+}
+
+CHERIBSDTEST(colocation_captofd_same_file,
+    "Check that captofd(2) in a callee returns a descriptor for the file its "
+    "caller passed to capfromfd(2)",
+    .ct_child_func = captofd_same_file_callee,
+    .ct_xfail_reason = XFAIL_C18N_COCALL_FAULT)
+{
+	struct captofd_same_file_message msg;
+	void *target;
+	pid_t pid;
+	int fds[2];
+	char c;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_CAPTOFD_SAME_FILE_SERVICE, pid);
+
+	/*
+	 * Create the pipe after the fork, so that the callee can reach it only
+	 * through the passed descriptor.
+	 */
+	if (pipe2(fds, O_NONBLOCK) != 0)
+		cheribsdtest_failure_err("pipe2");
+
+	if (capfromfd(&msg.cap, fds[1]) != 0)
+		cheribsdtest_failure_err("capfromfd");
+
+	cocall_or_fail(target, &msg, sizeof(msg), &msg, sizeof(msg));
+	if (msg.error != 0)
+		cheribsdtest_failure_errx("the callee's captofd(2) or write(2) "
+		    "failed with errno %d", msg.error);
+
+	if (read(fds[0], &c, 1) != 1)
+		cheribsdtest_failure_err("read of the callee's byte");
+
+	cheribsdtest_success();
 }
 
 /*
