@@ -955,6 +955,106 @@ CHERIBSDTEST(colocation_cocall_bad_buffer,
 	cheribsdtest_success();
 }
 
+#define	FAILED_RECEIVE_CALLER_MARKER	0x5ca11e13
+#define	FAILED_RECEIVE_STALE_REPLY	0x57a1e
+
+/*
+ * Retry a coaccept() that failed, with the errno in error, when a cocall
+ * reached it, as a server that retries after any error does.  For the retry,
+ * the output buffer holds FAILED_RECEIVE_STALE_REPLY, which stands for the
+ * reply to an earlier caller.  After it, reply to the next cocall with error.
+ */
+static void __dead2
+retry_coaccept_with_stale_reply(int error)
+{
+	intcap_t buf = FAILED_RECEIVE_STALE_REPLY;
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	buf = error;
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "coaccept returned");
+}
+
+/*
+ * Check that a cocall through target, whose callee runs
+ * retry_coaccept_with_stale_reply() after a failed coaccept(), fails with
+ * ECONNRESET without receiving the stale reply, and that the next cocall
+ * receives want as the failed coaccept()'s errno.
+ */
+static void
+check_failed_receive(void *target, int want)
+{
+	intcap_t buf = FAILED_RECEIVE_CALLER_MARKER;
+
+	if (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)) != -1)
+		cheribsdtest_failure_errx("cocall succeeded");
+
+	if (errno != ECONNRESET)
+		cheribsdtest_failure_errx("cocall failed with errno %d, "
+		    "expected ECONNRESET", errno);
+
+	if (buf != FAILED_RECEIVE_CALLER_MARKER)
+		cheribsdtest_failure_errx("failed cocall received %#jx",
+		    (uintmax_t)buf);
+
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+	if (buf != want)
+		cheribsdtest_failure_errx("callee's coaccept gave errno %jd, "
+		    "expected %d", (intmax_t)buf, want);
+}
+
+#define	COLOCATION_BAD_COOKIE_SERVICE	"colocation_bad_cookie"
+
+static void __dead2
+bad_cookie_callee(void)
+{
+	void *cookie;
+	intcap_t buf = 0;
+	int error;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_BAD_COOKIE_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	error = 0;
+	if (coaccept(cheri_cleartag(&cookie), &buf, sizeof(buf), &buf,
+	    sizeof(buf)) < 0)
+		error = errno;
+
+	retry_coaccept_with_stale_reply(error);
+}
+
+CHERIBSDTEST(colocation_coaccept_bad_cookie,
+    "Check that a coaccept with an untagged cookie pointer fails with EPROT "
+    "when a cocall reaches it, and that the cocall fails with ECONNRESET "
+    "instead of receiving the callee's next reply",
+    .ct_child_func = bad_cookie_callee,
+    .ct_xfail_reason =
+	"The cocall's store through the callee's cookie pointer faults in the "
+	"switcher, so the caller gets SIGPROT")
+{
+	void *target;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_BAD_COOKIE_SERVICE, pid);
+	check_failed_receive(target, EPROT);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_BAD_OUTPUT_BUFFER_SERVICE	"colocation_bad_output_buffer"
 
 /*
