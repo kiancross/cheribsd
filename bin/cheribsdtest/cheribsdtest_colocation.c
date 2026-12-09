@@ -1062,6 +1062,97 @@ CHERIBSDTEST(colocation_bad_length,
 	cheribsdtest_success();
 }
 
+/* Aligned for a 64-bit integer, but not for a capability. */
+#define	MISALIGNED_POINTER_OFFSET	8
+
+#define	COLOCATION_MISALIGNED_BUFFER_SERVICE	"colocation_misaligned_buffer"
+
+static void
+misaligned_buffer_coaccept(const void *outbuf, void *inbuf, const char *what)
+{
+	if (coaccept(NULL, outbuf, sizeof(intcap_t), inbuf,
+	    sizeof(intcap_t)) != -1)
+		errx(EX_SOFTWARE, "coaccept with a misaligned %s succeeded",
+		    what);
+
+	if (errno != EINVAL)
+		errx(EX_SOFTWARE, "coaccept with a misaligned %s failed with "
+		    "errno %d, expected EINVAL", what, errno);
+}
+
+static void __dead2
+misaligned_buffer_callee(void)
+{
+	intcap_t buf[2] = { 0 };
+	void *misaligned = (char *)buf + MISALIGNED_POINTER_OFFSET;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	misaligned_buffer_coaccept(misaligned, buf, "output buffer");
+	misaligned_buffer_coaccept(buf, misaligned, "input buffer");
+
+	if (coregister(COLOCATION_MISALIGNED_BUFFER_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	if (coaccept(NULL, buf, sizeof(intcap_t), buf, sizeof(intcap_t)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/* Only the good cocall reaches the callee, so reply to it. */
+	if (coaccept(NULL, buf, sizeof(intcap_t), buf, sizeof(intcap_t)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "second coaccept returned");
+}
+
+static void
+misaligned_buffer_cocall(void *target, const void *outbuf, void *inbuf,
+    const char *what)
+{
+	if (cocall(target, outbuf, sizeof(intcap_t), inbuf,
+	    sizeof(intcap_t)) != -1)
+		cheribsdtest_failure_errx("cocall with a misaligned %s "
+		    "succeeded", what);
+
+	if (errno != EINVAL)
+		cheribsdtest_failure_errx("cocall with a misaligned %s failed "
+		    "with errno %d, expected EINVAL", what, errno);
+}
+
+CHERIBSDTEST(colocation_misaligned_buffer,
+    "Check that a cocall or coaccept with a buffer that is not 16-byte "
+    "aligned fails with EINVAL",
+    .ct_child_func = misaligned_buffer_callee,
+    .ct_xfail_reason =
+	"cocall() and coaccept() assert that each buffer is 16-byte aligned, "
+	"so the process aborts instead of getting EINVAL")
+{
+	void *target;
+	intcap_t buf[2] = { 0 };
+	void *misaligned = (char *)buf + MISALIGNED_POINTER_OFFSET;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	/*
+	 * If the callee's own coaccept() checks fail, it exits without
+	 * registering, and wait_for_service() fails.
+	 */
+	target = wait_for_service(COLOCATION_MISALIGNED_BUFFER_SERVICE, pid);
+
+	misaligned_buffer_cocall(target, misaligned, buf, "output buffer");
+	misaligned_buffer_cocall(target, buf, misaligned, "input buffer");
+
+	cocall_or_fail(target, buf, sizeof(intcap_t), buf, sizeof(intcap_t));
+
+	cheribsdtest_success();
+}
+
 CHERIBSDTEST(colocation_captofd_wrong_type,
     "Check that captofd(2) on a capability sealed with the wrong type fails "
     "with EINVAL")
