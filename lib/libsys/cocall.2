@@ -113,6 +113,13 @@ The callee has not called
 yet.
 .It Bq Er ENOLINK
 The callee is no longer available, usually because it exited.
+.It Bq Er ECONNRESET
+The callee's
+.Xr coaccept 2
+failed as the call reached it, because the memory that its
+.Fa cookiep
+argument points to cannot be written, so the callee did not receive the
+call.
 .It Bq Er EPROTOTYPE
 Used
 .Fn cocall 2
