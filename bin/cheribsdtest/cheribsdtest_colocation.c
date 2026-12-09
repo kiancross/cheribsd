@@ -941,6 +941,28 @@ CHERIBSDTEST(colocation_zero_length,
 	cheribsdtest_success();
 }
 
+/*
+ * Return a page that cannot be read.  mmap() with PROT_NONE would return a
+ * capability with no read permission, so a copy from it would fail with EPROT
+ * instead of a page fault's EFAULT.
+ */
+static char *
+inaccessible_page(void)
+{
+	char *page;
+
+	page = mmap(NULL, getpagesize(), PROT_READ | PROT_WRITE, MAP_ANON,
+	    -1, 0);
+
+	if (page == MAP_FAILED)
+		err(EX_OSERR, "mmap");
+
+	if (mprotect(page, getpagesize(), PROT_NONE) != 0)
+		err(EX_OSERR, "mprotect");
+
+	return (page);
+}
+
 #define	COLOCATION_COPY_FAULT_SERVICE	"colocation_copy_fault"
 
 static void __dead2
@@ -985,7 +1007,6 @@ CHERIBSDTEST(colocation_cocall_copy_fault,
 {
 	void *target;
 	intcap_t buf = 0;
-	char *page;
 	pid_t pid;
 
 	pid = fork();
@@ -997,20 +1018,8 @@ CHERIBSDTEST(colocation_cocall_copy_fault,
 
 	target = wait_for_service(COLOCATION_COPY_FAULT_SERVICE, pid);
 
-	page = mmap(NULL, getpagesize(), PROT_READ | PROT_WRITE, MAP_ANON,
-	    -1, 0);
-	if (page == MAP_FAILED)
-		cheribsdtest_failure_err("mmap");
-
-	/*
-	 * mmap() with PROT_NONE would return a capability with no read
-	 * permission, so the copy would fail with EPROT instead of a page
-	 * fault's EFAULT.
-	 */
-	if (mprotect(page, getpagesize(), PROT_NONE) != 0)
-		cheribsdtest_failure_err("mprotect");
-
-	copy_fault_cocall(target, page, "an inaccessible", EFAULT);
+	copy_fault_cocall(target, inaccessible_page(), "an inaccessible",
+	    EFAULT);
 	copy_fault_cocall(target, cheri_cleartag(&buf), "an untagged", EPROT);
 
 	/*
@@ -1018,6 +1027,97 @@ CHERIBSDTEST(colocation_cocall_copy_fault,
 	 * otherwise this cocall never returns.
 	 */
 	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	cheribsdtest_success();
+}
+
+#define	COLOCATION_BAD_OUTPUT_BUFFER_SERVICE	"colocation_bad_output_buffer"
+
+/*
+ * Try to reply from bad, and then reply with the errno of that attempt.
+ */
+static void
+bad_output_buffer_reply(const void *bad)
+{
+	intcap_t buf = 0;
+	int error;
+
+	error = 0;
+	if (coaccept(NULL, bad, sizeof(buf), &buf, sizeof(buf)) < 0)
+		error = errno;
+
+	buf = error;
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+}
+
+static void __dead2
+bad_output_buffer_callee(void)
+{
+	intcap_t buf = 0;
+	char *page;
+
+	/*
+	 * Make the page before the first coaccept(): a syscall after it would
+	 * send this code home before the bad reply.
+	 */
+	page = inaccessible_page();
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_BAD_OUTPUT_BUFFER_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	bad_output_buffer_reply(page);
+	bad_output_buffer_reply(cheri_cleartag(&buf));
+
+	errx(EX_SOFTWARE, "coaccept returned");
+}
+
+/*
+ * The callee's coaccept() from a bad output buffer fails and leaves this
+ * cocall waiting.  The callee then replies with that coaccept()'s errno, so a
+ * reply equal to want shows that this cocall waited.
+ */
+static void
+bad_output_buffer_cocall(void *target, const char *what, int want)
+{
+	intcap_t buf = 0;
+
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	if (buf != want)
+		cheribsdtest_failure_errx("callee's coaccept from %s output "
+		    "buffer gave errno %jd, expected %d", what, (intmax_t)buf,
+		    want);
+}
+
+CHERIBSDTEST(colocation_coaccept_bad_output_buffer,
+    "Check that a coaccept with an unreadable output buffer fails with "
+    "EFAULT or EPROT, and that the caller keeps waiting for a reply",
+    .ct_child_func = bad_output_buffer_callee,
+    .ct_xfail_reason =
+	"The reply's copy faults in the switcher, so the callee gets SIGSEGV, "
+	"and when the callee exits the kernel kills the caller")
+{
+	void *target;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_BAD_OUTPUT_BUFFER_SERVICE, pid);
+
+	bad_output_buffer_cocall(target, "an inaccessible", EFAULT);
+	bad_output_buffer_cocall(target, "an untagged", EPROT);
 
 	cheribsdtest_success();
 }
