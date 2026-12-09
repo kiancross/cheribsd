@@ -176,10 +176,11 @@
  * each switcher checks on entry.
  *
  * If start_label and end_label are given, define them as global labels around
- * the copy loop.
+ * the copy loop.  If store_label is given, define it as a global label between
+ * the load and the store, so that a fault window can cover the load alone.
  */
 	.macro	SWITCHER_COPY scb, outbuf, outlen, copied, start_label=, \
-	    end_label=
+	    end_label=, store_label=
 	ldr	c12, SCB_INBUF(\scb)
 	ldr	x13, SCB_INLEN(\scb)
 
@@ -194,6 +195,9 @@ SWITCHER_LABEL(\start_label)
 .Lcopy_loop:
 	add	x13, x13, #-16
 	ldr	c11, [\outbuf, x13]
+	.ifnb \store_label
+SWITCHER_LABEL(\store_label)
+	.endif
 	str	c11, [c12, x13]
 .Lcopy_test:
 	cbnz	x13, .Lcopy_loop

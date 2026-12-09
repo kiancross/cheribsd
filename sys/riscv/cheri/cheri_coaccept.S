@@ -117,9 +117,14 @@ SWITCHER_ENTRY(switcher_coaccept)
 
 .Lhave_caller:
 	/*
-	 * Copy the callee's output buffer into the caller's input buffer.
+	 * Copy the callee's output buffer into the caller's input buffer.  Do
+	 * this before restoring the caller's context, so that if the load from
+	 * the callee's output buffer faults, switcher_coaccept_callee_onfault
+	 * returns to the callee with its registers still loaded.
 	 */
-	SWITCHER_COPY caller, ca3, a4, a0
+	SWITCHER_COPY caller, ca3, a4, a0, \
+	    start_label=switcher_coaccept_copy_start, \
+	    store_label=switcher_coaccept_copy_store
 
 	/*
 	 * Restore the caller's context.
@@ -159,6 +164,17 @@ SWITCHER_ENTRY(switcher_coaccept)
 
 .Linvalid_argument:
 	li	a0, EINVAL
+	SWITCHER_SET_ERROR_FLAG
+	j	.Lreturn
+
+SWITCHER_LABEL(switcher_coaccept_callee_onfault)
+	/*
+	 * The kernel resumes here, with an errno in a0, when the copy's load
+	 * from the callee's output buffer faults.  The registers still hold the
+	 * callee's context, so return the errno from its coaccept().  The
+	 * caller keeps the callee's lock and waits for the callee's next
+	 * coaccept() to reply.
+	 */
 	SWITCHER_SET_ERROR_FLAG
 	j	.Lreturn
 END(switcher_coaccept)
