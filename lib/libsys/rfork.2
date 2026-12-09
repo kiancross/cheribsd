@@ -189,6 +189,15 @@ Any flags not listed above were specified.
 An invalid signal number was specified.
 .It Bq Er ENOMEM
 There is insufficient swap space for the new process.
+.It Bq Er EOPNOTSUPP
+Neither
+.Dv RFPROC
+nor
+.Dv RFMEM
+was specified, and a thread of the process has called
+.Xr cosetup 2
+or
+.Xr coregister 2 .
 .El
 .Sh SEE ALSO
 .Xr fork 2 ,
