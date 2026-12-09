@@ -144,8 +144,6 @@ SWITCHER_ENTRY(switcher_cocall)
 
 	/*
 	 * Copy the caller's output buffer into the callee's input buffer.
-	 *
-	 * XXX: Could use some optimization.
 	 */
 	SWITCHER_COPY callee, ca3, a4, a0, switcher_cocall_copy_start, \
 	    switcher_cocall_copy_end
@@ -164,7 +162,6 @@ SWITCHER_ENTRY(switcher_cocall)
 	 * It is, go around.
 	 */
 	bnez	t2, .Ltake_lock
-	nop
 
 	/*
 	 * No: length zero means we need to return error encoded as offset.
@@ -174,7 +171,10 @@ SWITCHER_ENTRY(switcher_cocall)
 	j	.Lreturn
 
 SWITCHER_LABEL(switcher_cocall_copy_onfault)
-	/* Assumes a0 holds errno. */
+	/*
+	 * The kernel resumes here, with an errno in a0, when the copy loop
+	 * faults on a bad buffer.
+	 */
 
 	/* Clear state in the callee's scb. */
 	clc	ct1, SCB_TARGET_SCB(caller)
