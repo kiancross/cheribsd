@@ -1222,10 +1222,7 @@ CHERIBSDTEST(colocation_cocall_unwritable_input_buffer,
     "Check that a cocall with an untagged input buffer fails with EPROT "
     "when the reply reaches it, and that the callee then receives the "
     "next cocall",
-    .ct_child_func = cocall_unwritable_input_buffer_callee,
-    .ct_xfail_reason =
-	"The reply's copy faults in the switcher, so the callee gets SIGPROT, "
-	"and when the callee exits the kernel kills the caller")
+    .ct_child_func = cocall_unwritable_input_buffer_callee)
 {
 	void *target;
 	intcap_t buf = 0;
