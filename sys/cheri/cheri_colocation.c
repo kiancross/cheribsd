@@ -341,22 +341,46 @@ errno_cap(int error)
 }
 
 /*
- * Return a capability to the SCB of td's guest, or NULL if td has no guest.
- * scb is a copy of td's SCB.
+ * Set *guestcapp to a capability to the SCB of td's guest, or to NULL if td
+ * has no guest, and return true.  If td's SCB cannot be read, kill td's
+ * process and return false.
+ *
+ * Copying in the whole SCB on every syscall nearly doubles the cost of a
+ * cheap one, such as getppid(2), so read only the guest field.  No process
+ * can unmap or mprotect(2) its SCB, whose page is wired, so the read fails
+ * only through a kernel bug.  td may then be running a guest's code, whose
+ * syscalls must not run as td's process.
  */
-static struct switchercb * __capability
-colocation_guest_cap(struct thread *td, const struct switchercb *scb)
+static bool
+colocation_fetch_guest_cap(struct thread *td,
+    struct switchercb * __capability *guestcapp)
 {
+	struct switchercb * __capability tdcap;
+	struct switchercb * __capability guestcap;
+	int error;
 
-	if (scb->scb_guest_scb == td->td_scb)
-		return (NULL);
+	tdcap = td->td_scb;
+	if (tdcap == NULL) {
+		*guestcapp = NULL;
+		return (true);
+	}
 
-	return (scb->scb_guest_scb);
+	error = fuecap(&tdcap->scb_guest_scb, (intcap_t *)&guestcap);
+	if (!KASSERT_PROC(error == 0, td->td_proc,
+	    ("%s: fuecap from %#lp failed\n", __func__, &tdcap->scb_guest_scb)))
+		return (false);
+
+	if (guestcap == tdcap)
+		guestcap = NULL;
+
+	*guestcapp = guestcap;
+	return (true);
 }
 
 /*
- * Return the home thread of td's guest.  Return NULL if td has no guest or
- * the guest's home thread has exited.
+ * Return the home thread of td's guest.  Return NULL if td has no guest, if
+ * the guest's home thread has exited, or if td's SCB cannot be read (td's
+ * process is then killed).
  *
  * XXX: a guest's home thread can exit while the guest's code runs on td,
  * because nothing yet sends that code home first.  Until something does, the
@@ -366,13 +390,11 @@ colocation_guest_cap(struct thread *td, const struct switchercb *scb)
 struct thread *
 colocation_guest_home(struct thread *td)
 {
-	struct switchercb scb;
 	struct switchercb * __capability guestcap;
 
-	if (!colocation_fetch_scb(td, &scb))
+	if (!colocation_fetch_guest_cap(td, &guestcap))
 		return (NULL);
 
-	guestcap = colocation_guest_cap(td, &scb);
 	if (guestcap == NULL)
 		return (NULL);
 
@@ -645,7 +667,8 @@ colocation_send_guest_home(struct thread *td, const struct switchercb *scb,
  * A syscall made by a guest on td's thread must run on the guest's home
  * thread, as the guest's process, so send the guest's code home.  Return false
  * if the home thread has exited (td's process is then killed) or is not asleep
- * in covacate(2).
+ * in covacate(2).  Also return false, and kill td's process, if td's SCB cannot
+ * be read.
  */
 static bool
 colocation_vacate(struct thread *td)
@@ -653,15 +676,15 @@ colocation_vacate(struct thread *td)
 	struct switchercb scb;
 	struct switchercb * __capability guestcap;
 
-	if (!colocation_fetch_scb(td, &scb))
-		return (true);
+	if (!colocation_fetch_guest_cap(td, &guestcap))
+		return (false);
 
-	guestcap = colocation_guest_cap(td, &scb);
 	if (guestcap == NULL) {
 		/* td hosts no guest. */
 		return (true);
 	}
 
+	colocation_copyin_scb(td->td_scb, &scb);
 	return (colocation_send_guest_home(td, &scb, guestcap));
 }
 
