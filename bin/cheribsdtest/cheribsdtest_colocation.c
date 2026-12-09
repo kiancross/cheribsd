@@ -1052,6 +1052,55 @@ CHERIBSDTEST(colocation_coaccept_bad_cookie,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_COACCEPT_BAD_INPUT_BUFFER_SERVICE \
+	"colocation_coaccept_bad_input_buffer"
+
+static void __dead2
+coaccept_bad_input_buffer_callee(void)
+{
+	intcap_t buf = 0;
+	int error;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_COACCEPT_BAD_INPUT_BUFFER_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	error = 0;
+	if (coaccept(NULL, &buf, sizeof(buf), cheri_cleartag(&buf),
+	    sizeof(buf)) < 0)
+		error = errno;
+
+	retry_coaccept_with_stale_reply(error);
+}
+
+CHERIBSDTEST(colocation_coaccept_bad_input_buffer,
+    "Check that a coaccept with an untagged input buffer fails with EPROT "
+    "when a cocall reaches it, and that the cocall fails with ECONNRESET "
+    "instead of receiving the callee's next reply",
+    .ct_child_func = coaccept_bad_input_buffer_callee,
+    .ct_xfail_reason =
+	"A fault in the cocall's copy into the callee's input buffer fails "
+	"the cocall with EPROT, and the callee keeps waiting")
+{
+	void *target;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_COACCEPT_BAD_INPUT_BUFFER_SERVICE,
+	    pid);
+	check_failed_receive(target, EPROT);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_BAD_OUTPUT_BUFFER_SERVICE	"colocation_bad_output_buffer"
 
 /*
