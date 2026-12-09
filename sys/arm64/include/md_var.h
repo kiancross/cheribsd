@@ -55,6 +55,7 @@ extern struct regset regset_arm64_addr_mask;
 
 extern	char	switcher_cocall[];
 extern	char	switcher_cocall_copy_start[];
+extern	char	switcher_cocall_copy_store[];
 extern	char	switcher_cocall_copy_end[];
 extern	char	switcher_cocall_copy_onfault[];
 extern	char	switcher_cocall_lock_start[];

@@ -1156,10 +1156,7 @@ CHERIBSDTEST(colocation_coaccept_unwritable_input_buffer,
     "Check that a coaccept with an untagged input buffer fails with EPROT "
     "when a cocall reaches it, and that the cocall fails with ECONNRESET "
     "instead of receiving the callee's next reply",
-    .ct_child_func = coaccept_unwritable_input_buffer_callee,
-    .ct_xfail_reason =
-	"A fault in the cocall's copy into the callee's input buffer fails "
-	"the cocall with EPROT, and the callee keeps waiting")
+    .ct_child_func = coaccept_unwritable_input_buffer_callee)
 {
 	void *target;
 	pid_t pid;
