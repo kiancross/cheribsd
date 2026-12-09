@@ -3144,10 +3144,7 @@ CHERIBSDTEST(colocation_reentrant_coaccept,
     "Check that a coaccept from a signal handler that interrupts the "
     "callee's coaccept fails with EINVAL, and that a cocall still reaches "
     "the waiting coaccept",
-    .ct_child_func = reentrant_coaccept_callee,
-    .ct_xfail_reason =
-	"The switcher uses the waiting callee's lock, which is NULL, as the "
-	"capability to the caller's SCB and faults, so the callee gets SIGPROT")
+    .ct_child_func = reentrant_coaccept_callee)
 {
 	void *target;
 	intcap_t buf = 0;

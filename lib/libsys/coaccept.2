@@ -122,6 +122,11 @@ argument is not 16-byte aligned, or the
 or
 .Fa inlen
 argument is not a multiple of 16.
+.It Bq Er EINVAL
+A signal handler calls
+.Fn coaccept
+while its thread waits in
+.Fn coaccept .
 .El
 .Sh EXAMPLES
 Basic usage example:

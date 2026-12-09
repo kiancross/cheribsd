@@ -67,6 +67,18 @@ SWITCHER_ENTRY(switcher_coaccept)
 	BRANCH_IF_NOT_MULTIPLE_OF_16 a2, .Linvalid_argument
 
 	/*
+	 * Load the capability to the caller's control block, which is also the
+	 * callee's lock.  The lock is NULL only while the callee waits for a
+	 * call, so a coaccept() that finds it NULL comes from code that runs
+	 * during that wait, such as a signal handler that interrupted it.  Fail
+	 * before the saves below, because the next cocall restores the waiting
+	 * coaccept()'s context, and the saves would overwrite it.
+	 */
+	clc	caller, SCB_CALLER_SCB(callee)
+	cgettag	t1, caller
+	beqz	t1, .Lalready_waiting
+
+	/*
 	 * Save the callee's stack pointer and return address (PCC)
 	 * in the callee's control block.
 	 *
@@ -86,11 +98,6 @@ SWITCHER_ENTRY(switcher_coaccept)
 	csd	a4, SCB_OUTLEN(callee)
 	csc	ca5, SCB_INBUF(callee)
 	csd	a6, SCB_INLEN(callee)
-
-	/*
-	 * Load the capability to the caller's control block.
-	 */
-	clc	caller, SCB_CALLER_SCB(callee)
 
 	/*
 	 * Is this the first invocation of coaccept, or rather a response
@@ -163,6 +170,7 @@ SWITCHER_ENTRY(switcher_coaccept)
 	SWITCHER_RETURN
 
 .Linvalid_argument:
+.Lalready_waiting:
 	li	a0, EINVAL
 	SWITCHER_SET_ERROR_FLAG
 	j	.Lreturn
