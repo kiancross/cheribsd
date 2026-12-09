@@ -3096,6 +3096,111 @@ CHERIBSDTEST(colocation_signal_in_coaccept,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_REENTRANT_COACCEPT_SERVICE	"colocation_reentrant_coaccept"
+
+static volatile sig_atomic_t reentrant_coaccept_errno;
+
+static void
+reentrant_coaccept_handler(int sig __unused)
+{
+	intcap_t buf = 0;
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		reentrant_coaccept_errno = errno;
+
+	/* Tell the test that this coaccept() has returned. */
+	raise(SIGSTOP);
+}
+
+static void __dead2
+reentrant_coaccept_callee(void)
+{
+	struct sigaction sa;
+	intcap_t buf = 0;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = reentrant_coaccept_handler;
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGUSR1, &sa, NULL) != 0)
+		err(EX_OSERR, "sigaction");
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_REENTRANT_COACCEPT_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	buf = reentrant_coaccept_errno;
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "second coaccept returned");
+}
+
+CHERIBSDTEST(colocation_reentrant_coaccept,
+    "Check that a coaccept from a signal handler that interrupts the "
+    "callee's coaccept fails with EINVAL, and that a cocall still reaches "
+    "the waiting coaccept",
+    .ct_child_func = reentrant_coaccept_callee,
+    .ct_xfail_reason =
+	"The switcher uses the waiting callee's lock, which is NULL, as the "
+	"capability to the caller's SCB and faults, so the callee gets SIGPROT")
+{
+	void *target;
+	intcap_t buf = 0;
+	pid_t pid;
+	int status;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_REENTRANT_COACCEPT_SERVICE, pid);
+
+	while (!is_asleep_in(pid, "covacate"))
+		usleep(1000);
+
+	if (kill(pid, SIGUSR1) != 0)
+		cheribsdtest_failure_err("kill");
+
+	if (waitpid(pid, &status, WUNTRACED) != pid)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFSTOPPED(status), "callee status 0x%x", status);
+
+	if (kill(pid, SIGCONT) != 0)
+		cheribsdtest_failure_err("kill");
+
+	/*
+	 * Wait until the handler has returned and the callee waits in
+	 * covacate(2) again.  The callee's lock stays NULL while the handler
+	 * runs, so a cocall sent before then would run the callee's code on
+	 * the test's thread while the handler still runs on the callee's
+	 * thread.
+	 */
+	while (!is_asleep_in(pid, "covacate"))
+		usleep(1000);
+
+	/*
+	 * The callee replies with the errno from the handler's coaccept().
+	 * The cocall reaches the waiting coaccept() only if the handler's
+	 * coaccept() did not overwrite the callee's saved context.
+	 */
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	if (buf != EINVAL)
+		cheribsdtest_failure_errx("handler's coaccept gave errno %jd, "
+		    "expected EINVAL", (intmax_t)buf);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_ONE_CALLEE_SERVICE	"colocation_one_callee_at_a_time"
 
 /*
