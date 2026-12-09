@@ -1550,6 +1550,55 @@ CHERIBSDTEST(colocation_cocall_after_fork,
 }
 
 /*
+ * Without RFMEM, rfork(0) gives a colocated process its own copy of the
+ * shared address space, or refuses to.  Either way, the process must still be
+ * able to make a syscall.
+ */
+static void __dead2
+colocation_rfork_with_scb_child(void)
+{
+
+	if (cosetup(COSETUP_COCALL) != 0)
+		err(EX_OSERR, "cosetup");
+
+	(void)rfork(0);
+	(void)getpid();
+	exit(0);
+}
+
+CHERIBSDTEST(colocation_rfork_with_scb,
+    "Check that a colocated process with an SCB can make a syscall after "
+    "rfork(0)",
+    .ct_child_func = colocation_rfork_with_scb_child,
+    /*
+     * XXX: rfork(0) leaves the process's SCB out of its copy of the address
+     * space, so the kernel kills the process at its next syscall.  With
+     * INVARIANTS, the process's exit then panics the kernel.
+     */
+    .ct_check_skip = skip_known_panic,
+    .ct_xfail_reason =
+	"rfork(0) leaves the process without its SCB, so the kernel kills it")
+{
+	pid_t child;
+	int status;
+
+	child = fork();
+	if (child == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (child == 0)
+		cheribsdtest_coexec_child();
+
+	if (waitpid(child, &status, 0) != child)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "child status 0x%x", status);
+
+	cheribsdtest_success();
+}
+
+/*
  * A test child normally reports its result through ccsp, a page that it
  * shares with the test process.  A coexec child is a new program with no
  * pointer to that page, so cheribsdtest_failure_*() cannot report from it.
