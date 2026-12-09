@@ -114,13 +114,17 @@ function will fail if:
 .It Bq Er EFAULT
 The memory that
 .Fa cookiep
+or
+.Fa inbuf
 points to cannot be written, because it is not mapped or its protection
 forbids the access.
 .It Bq Er EPROT
 The
 .Fa cookiep
+or
+.Fa inbuf
 argument is not a valid capability, lacks the permission for the store,
-or has bounds smaller than a capability.
+or has bounds smaller than the data stored.
 .It Bq Er EFAULT
 The memory that
 .Fa outbuf

@@ -129,8 +129,10 @@ SWITCHER_LABEL(switcher_cocall_cookie_end)
 	/*
 	 * Copy the caller's output buffer into the callee's input buffer.
 	 */
-	SWITCHER_COPY c8, c3, x4, x14, switcher_cocall_copy_start, \
-	    switcher_cocall_copy_end
+	SWITCHER_COPY c8, c3, x4, x14, \
+	    start_label=switcher_cocall_copy_start, \
+	    store_label=switcher_cocall_copy_store, \
+	    end_label=switcher_cocall_copy_end
 
 	/*
 	 * Restore the callee's context.
@@ -195,11 +197,12 @@ SWITCHER_LABEL(switcher_cocall_lock_onfault)
 SWITCHER_LABEL(switcher_cocall_callee_onfault)
 	/*
 	 * The kernel resumes here, with an errno in x0, when the store through
-	 * the callee's cookie pointer faults.  The pointer is the callee's, so
-	 * switch to the callee as a successful cocall does, but return the
-	 * errno from its coaccept().  This cocall keeps the callee's lock and
-	 * waits.  The callee never received this cocall, so mark it, and the
-	 * callee's next coaccept() fails it instead of replying.
+	 * the callee's cookie pointer, or into its input buffer, faults.  Both
+	 * are the callee's, so switch to the callee as a successful cocall
+	 * does, but return the errno from its coaccept().  This cocall keeps
+	 * the callee's lock and waits.  The callee never received this cocall,
+	 * so mark it, and the callee's next coaccept() fails it instead of
+	 * replying.
 	 */
 	mov	w9, #1
 	str	w9, SCB_TARGET_FAILED(c29)
@@ -214,9 +217,9 @@ SWITCHER_LABEL(switcher_cocall_callee_onfault)
 
 SWITCHER_LABEL(switcher_cocall_copy_onfault)
 	/*
-	 * The kernel resumes here, with an errno in x0, when the copy loop
-	 * faults on a bad buffer.  Back out of the cocall.  c29 still points
-	 * to the caller's SCB.
+	 * The kernel resumes here, with an errno in x0, when the copy loop's
+	 * load from the caller's output buffer faults.  Back out of the
+	 * cocall.  c29 still points to the caller's SCB.
 	 */
 
 	/*

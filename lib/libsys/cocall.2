@@ -118,6 +118,8 @@ The callee's
 .Xr coaccept 2
 failed as the call reached it, because the memory that its
 .Fa cookiep
+or
+.Fa inbuf
 argument points to cannot be written, so the callee did not receive the
 call.
 .It Bq Er EPROTOTYPE
@@ -146,14 +148,13 @@ argument is not a multiple of 16.
 .It Bq Er EFAULT
 The memory that
 .Fa outbuf
-points to cannot be read, or the callee's input buffer cannot be
-written, because it is not mapped or its protection forbids the access.
+points to cannot be read, because it is not mapped or its protection
+forbids the access.
 .It Bq Er EPROT
 The
 .Fa outbuf
-argument or the callee's input buffer is not a valid capability, lacks
-the permission for the copy, or has bounds smaller than the length
-copied.
+argument is not a valid capability, lacks the permission for the copy,
+or has bounds smaller than the length copied.
 .El
 .Sh EXAMPLES
 Basic usage example:

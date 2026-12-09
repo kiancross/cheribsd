@@ -98,7 +98,7 @@
  *
  * If start_label and end_label are given, define them as global labels around
  * the copy loop.  If store_label is given, define it as a global label between
- * the load and the store, so that a fault window can cover the load alone.
+ * the load and the store, so that each can have its own fault window.
  */
 	.macro	SWITCHER_COPY scb, outbuf, outlen, copied, start_label=, \
 	    end_label=, store_label=

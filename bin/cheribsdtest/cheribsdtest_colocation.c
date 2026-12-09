@@ -1079,10 +1079,7 @@ CHERIBSDTEST(colocation_coaccept_bad_input_buffer,
     "Check that a coaccept with an untagged input buffer fails with EPROT "
     "when a cocall reaches it, and that the cocall fails with ECONNRESET "
     "instead of receiving the callee's next reply",
-    .ct_child_func = coaccept_bad_input_buffer_callee,
-    .ct_xfail_reason =
-	"A fault in the cocall's copy into the callee's input buffer fails "
-	"the cocall with EPROT, and the callee keeps waiting")
+    .ct_child_func = coaccept_bad_input_buffer_callee)
 {
 	void *target;
 	pid_t pid;
@@ -4385,7 +4382,7 @@ _Static_assert(__offsetof(struct switcher_regset, ctpidr_el0) ==
 /* Defined in arm64/cheribsdtest_colocation_asm.S. */
 ssize_t	enter_switcher_with_markers(void *code, void *data,
 	    void *target_or_cookiep, const struct switcher_regset *markers,
-	    struct switcher_regset *values);
+	    struct switcher_regset *values, const void *outbuf);
 
 /* One byte for each GP marker and one for the CTPIDR_EL0 marker. */
 #define	SWITCHER_MARKER_BYTE_COUNT	(GP_MARKER_COUNT + 1)
@@ -4425,13 +4422,14 @@ check_switcher_regset(const struct switcher_regset *want,
  */
 static ssize_t
 cocall_with_markers(void *code, void *data, void *target,
-    const struct switcher_regset *markers, struct switcher_regset *values)
+    const struct switcher_regset *markers, struct switcher_regset *values,
+    const void *outbuf)
 {
 	ssize_t ret;
 
 	for (;;) {
 		ret = enter_switcher_with_markers(code, data, target, markers,
-		    values);
+		    values, outbuf);
 
 		if (ret != -EAGAIN)
 			return (ret);
@@ -4475,7 +4473,7 @@ CHERIBSDTEST(colocation_switcher_cocall_direct,
 		build_switcher_regset_markers(&markers, marker_bytes);
 
 		ret = cocall_with_markers(cocall_code, cocall_data, target,
-		    &markers, &values);
+		    &markers, &values, NULL);
 
 		if (ret < 0)
 			cheribsdtest_failure_errc((int)-ret,
@@ -4500,14 +4498,7 @@ colocation_switcher_cocall_fault_callee(void)
 	if (coregister(COLOCATION_SWITCHER_FAULT_SERVICE, NULL) != 0)
 		err(EX_OSERR, "coregister");
 
-	/*
-	 * The callee waits with an untagged capability as its input buffer,
-	 * so the cocall's copy faults when it writes there.  The fault cannot
-	 * come from the caller's buffer, as it does in
-	 * colocation_cocall_bad_buffer, because enter_switcher_with_markers()
-	 * has no buffer argument.
-	 */
-	if (coaccept(NULL, NULL, 0, cheri_cleartag(&buf), sizeof(buf)) < 0)
+	if (coaccept(NULL, NULL, 0, &buf, sizeof(buf)) < 0)
 		err(EX_OSERR, "coaccept");
 
 	errx(EX_SOFTWARE, "coaccept returned");
@@ -4524,6 +4515,7 @@ CHERIBSDTEST(colocation_switcher_cocall_fault,
 	struct switcher_regset markers;
 	struct switcher_regset values;
 	char marker_bytes[SWITCHER_MARKER_BYTE_COUNT];
+	intcap_t buf = 0;
 	ssize_t ret;
 	pid_t pid;
 
@@ -4541,8 +4533,9 @@ CHERIBSDTEST(colocation_switcher_cocall_fault,
 
 	build_switcher_regset_markers(&markers, marker_bytes);
 
+	/* The copy's load faults on an untagged output buffer. */
 	ret = cocall_with_markers(cocall_code, cocall_data, target, &markers,
-	    &values);
+	    &values, cheri_cleartag(&buf));
 
 	/* EPROT shows that the cocall failed in its copy, not before it. */
 	if (ret != -EPROT)
@@ -4589,7 +4582,7 @@ colocation_switcher_coaccept_direct_callee(void)
 	build_switcher_regset_markers(&response.markers, marker_bytes);
 
 	ret = enter_switcher_with_markers(coaccept_code, coaccept_data, NULL,
-	    &response.markers, &response.values);
+	    &response.markers, &response.values, NULL);
 
 	if (ret < 0)
 		errc(EX_OSERR, (int)-ret, "enter_switcher_with_markers");
