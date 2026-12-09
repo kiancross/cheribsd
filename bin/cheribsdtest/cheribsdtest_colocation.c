@@ -1099,10 +1099,7 @@ bad_output_buffer_cocall(void *target, const char *what, int want)
 CHERIBSDTEST(colocation_coaccept_bad_output_buffer,
     "Check that a coaccept with an unreadable output buffer fails with "
     "EFAULT or EPROT, and that the caller keeps waiting for a reply",
-    .ct_child_func = bad_output_buffer_callee,
-    .ct_xfail_reason =
-	"The reply's copy faults in the switcher, so the callee gets SIGSEGV, "
-	"and when the callee exits the kernel kills the caller")
+    .ct_child_func = bad_output_buffer_callee)
 {
 	void *target;
 	pid_t pid;
