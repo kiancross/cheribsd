@@ -747,12 +747,12 @@ trap:
 }
 
 /*
- * Fault windows: ranges of switcher instructions where a bad argument to the
- * call can cause a fault.  When a fault's PC is at or after start and before
- * end, the kernel resumes the switcher at resume, which fails the call,
- * instead of sending the process a signal.  Each address is a label in the
- * kernel's copy of the switcher, which exec_sysvec_init() copies into the
- * shared page.
+ * Fault windows: ranges of switcher instructions where a bad argument to a
+ * cocall or a coaccept can cause a fault.  When a fault's PC is at or after
+ * start and before end, the kernel resumes the switcher at resume, which
+ * returns an error from the call that passed the argument, instead of sending
+ * the process a signal.  Each address is a label in the kernel's copy of the
+ * switcher, which exec_sysvec_init() copies into the shared page.
  */
 static const struct switcher_fault_window {
 	const char	*switcher;
@@ -764,6 +764,8 @@ static const struct switcher_fault_window {
 	    switcher_cocall_copy_end, switcher_cocall_copy_onfault },
 	{ switcher_cocall, switcher_cocall_lock_start,
 	    switcher_cocall_lock_end, switcher_cocall_lock_onfault },
+	{ switcher_cocall, switcher_cocall_cookie_start,
+	    switcher_cocall_cookie_end, switcher_cocall_callee_onfault },
 	{ switcher_coaccept, switcher_coaccept_copy_start,
 	    switcher_coaccept_copy_store, switcher_coaccept_callee_onfault },
 };
@@ -1549,6 +1551,8 @@ db_print_scb(struct thread *td, struct switchercb *scbp)
 		    scbp->scb_caller_scb);
 	}
 	db_print_cap(td, "    scb_target_scb:       ", scbp->scb_target_scb);
+	db_printf(       "    scb_target_failed:    %d\n",
+	    scbp->scb_target_failed);
 	db_print_cap(td, "    scb_home_td:          ", scbp->scb_home_td);
 	db_print_cap(td, "    scb_guest_scb:        ", scbp->scb_guest_scb);
 	db_print_cap(td, "    scb_runner_scb:       ", scbp->scb_runner_scb);

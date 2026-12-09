@@ -80,7 +80,17 @@ must be multiples of 16.
 .Pp
 If
 .Fn coaccept
-fails, the caller keeps waiting, and the next
+fails as a call reaches it, the caller keeps waiting, and the next
+.Fn coaccept
+fails the caller's
+.Xr cocall 2
+with
+.Er ECONNRESET
+instead of replying.
+.Pp
+If
+.Fn coaccept
+fails in any other way, the caller keeps waiting, and the next
 .Fn coaccept
 replies to it.
 .Pp
@@ -101,6 +111,16 @@ The
 .Fn coaccept
 function will fail if:
 .Bl -tag -width Er
+.It Bq Er EFAULT
+The memory that
+.Fa cookiep
+points to cannot be written, because it is not mapped or its protection
+forbids the access.
+.It Bq Er EPROT
+The
+.Fa cookiep
+argument is not a valid capability, lacks the permission for the store,
+or has bounds smaller than a capability.
 .It Bq Er EFAULT
 The memory that
 .Fa outbuf

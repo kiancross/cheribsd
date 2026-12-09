@@ -1034,10 +1034,7 @@ CHERIBSDTEST(colocation_coaccept_bad_cookie,
     "Check that a coaccept with an untagged cookie pointer fails with EPROT "
     "when a cocall reaches it, and that the cocall fails with ECONNRESET "
     "instead of receiving the callee's next reply",
-    .ct_child_func = bad_cookie_callee,
-    .ct_xfail_reason =
-	"The cocall's store through the callee's cookie pointer faults in the "
-	"switcher, so the caller gets SIGPROT")
+    .ct_child_func = bad_cookie_callee)
 {
 	void *target;
 	pid_t pid;

@@ -59,6 +59,13 @@ struct switchercb {
 	struct switchercb * __capability	scb_target_scb;
 
 	/*
+	 * (o) Target failed: set when the callee's coaccept() failed as our
+	 * current cocall reached it, so that the callee's next coaccept() fails
+	 * the cocall instead of replying.
+	 */
+	int					scb_target_failed;
+
+	/*
 	 * (h) Home thread: the thread that constructed this SCB with
 	 * cosetup(2), or NULL once that thread has exited.
 	 */

@@ -121,6 +121,14 @@ SWITCHER_ENTRY(switcher_coaccept)
 
 .Lhave_caller:
 	/*
+	 * If our last coaccept() failed as the caller's cocall reached us, we
+	 * never received that cocall, and the output buffer holds no reply to
+	 * it, so fail that cocall instead of replying.
+	 */
+	ldr	w9, SCB_TARGET_FAILED(c8)
+	cbnz	w9, .Ltarget_failed
+
+	/*
 	 * Copy the callee's output buffer into the caller's input buffer.  Do
 	 * this before restoring the caller's context, so that if the load from
 	 * the callee's output buffer faults, switcher_coaccept_callee_onfault
@@ -168,6 +176,23 @@ SWITCHER_ENTRY(switcher_coaccept)
 .Linvalid_argument:
 .Lalready_waiting:
 	mov	x0, #EINVAL
+	SWITCHER_SET_ERROR_FLAG
+	b	.Lreturn
+
+.Ltarget_failed:
+	mov	x0, #ECONNRESET
+
+	/*
+	 * Fail the caller's cocall with the errno in x0: switch to the caller
+	 * as a reply does, but without the copy.
+	 */
+	SWITCHER_RESTORE c8
+	ldr	c12, SCB_RUNNER_SCB(c29)
+	str	c8, SCB_GUEST_SCB(c12)
+	str	c12, SCB_RUNNER_SCB(c8)
+	str	czr, SCB_TARGET_SCB(c8)
+	stlr	czr, SCB_CALLER_SCB(c29)
+
 	SWITCHER_SET_ERROR_FLAG
 	b	.Lreturn
 

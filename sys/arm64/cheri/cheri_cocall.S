@@ -89,9 +89,11 @@ SWITCHER_ENTRY(switcher_cocall)
 
 	/*
 	 * Save the capability to the callee's control block in the caller
-	 * context.
+	 * context.  Clear the target-failed mark, so that a mark left by an
+	 * earlier cocall cannot fail this one.
 	 */
 	str	c8, SCB_TARGET_SCB(c29)
+	str	wzr, SCB_TARGET_FAILED(c29)
 .Ltake_lock:
 	/*
 	 * Save the capability to the caller's control block in the callee
@@ -119,7 +121,9 @@ SWITCHER_LABEL(switcher_cocall_lock_end)
 	ldr	c13, SCB_COOKIEP(c8)
 	cbz	x13, .Lcookie_done
 	clrtag	c1, c1
+SWITCHER_LABEL(switcher_cocall_cookie_start)
 	str	c1, [c13]
+SWITCHER_LABEL(switcher_cocall_cookie_end)
 .Lcookie_done:
 
 	/*
@@ -185,6 +189,26 @@ SWITCHER_LABEL(switcher_cocall_lock_onfault)
 	 */
 	str	czr, SCB_TARGET_SCB(c29)
 	mov	x0, #ENOLINK
+	SWITCHER_SET_ERROR_FLAG
+	b	.Lreturn
+
+SWITCHER_LABEL(switcher_cocall_callee_onfault)
+	/*
+	 * The kernel resumes here, with an errno in x0, when the store through
+	 * the callee's cookie pointer faults.  The pointer is the callee's, so
+	 * switch to the callee as a successful cocall does, but return the
+	 * errno from its coaccept().  This cocall keeps the callee's lock and
+	 * waits.  The callee never received this cocall, so mark it, and the
+	 * callee's next coaccept() fails it instead of replying.
+	 */
+	mov	w9, #1
+	str	w9, SCB_TARGET_FAILED(c29)
+
+	SWITCHER_RESTORE c8
+	ldr	c12, SCB_RUNNER_SCB(c29)
+	str	c8, SCB_GUEST_SCB(c12)
+	str	c12, SCB_RUNNER_SCB(c8)
+
 	SWITCHER_SET_ERROR_FLAG
 	b	.Lreturn
 
