@@ -201,6 +201,7 @@ void	colocation_cleanup(struct thread *td);
 vm_offset_t	colocation_fault_resume_pc(struct thread *td,
 	    struct trapframe *trapframe);
 struct thread	*colocation_guest_home(struct thread *td);
+bool	colocation_proc_has_scb(struct proc *p);
 void	colocation_thread_exit(struct thread *td);
 bool	colocation_vacate_or_sleep(struct thread *td);
 bool	colocation_trap_in_switcher(struct thread *td,

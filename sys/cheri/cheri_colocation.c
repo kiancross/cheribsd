@@ -202,6 +202,24 @@ colocation_cleanup(struct thread *td)
 	td->td_scb = NULL;
 }
 
+/*
+ * Return true if a thread of p has an SCB.  Each thread sets only its own
+ * td_scb, so the caller must have stopped p's other threads.
+ */
+bool
+colocation_proc_has_scb(struct proc *p)
+{
+	struct thread *td;
+
+	PROC_LOCK_ASSERT(p, MA_OWNED);
+	FOREACH_THREAD_IN_PROC(p, td) {
+		if (td->td_scb != NULL)
+			return (true);
+	}
+
+	return (false);
+}
+
 static void
 colocation_copyin_scb(const struct switchercb * __capability scbcap,
     struct switchercb *scbp)

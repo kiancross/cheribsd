@@ -1569,15 +1569,7 @@ colocation_rfork_with_scb_child(void)
 CHERIBSDTEST(colocation_rfork_with_scb,
     "Check that a colocated process with an SCB can make a syscall after "
     "rfork(0)",
-    .ct_child_func = colocation_rfork_with_scb_child,
-    /*
-     * XXX: rfork(0) leaves the process's SCB out of its copy of the address
-     * space, so the kernel kills the process at its next syscall.  With
-     * INVARIANTS, the process's exit then panics the kernel.
-     */
-    .ct_check_skip = skip_known_panic,
-    .ct_xfail_reason =
-	"rfork(0) leaves the process without its SCB, so the kernel kills it")
+    .ct_child_func = colocation_rfork_with_scb_child)
 {
 	pid_t child;
 	int status;
