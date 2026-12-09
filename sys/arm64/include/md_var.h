@@ -62,6 +62,9 @@ extern	char	switcher_cocall_lock_end[];
 extern	char	switcher_cocall_lock_onfault[];
 extern	int	szswitcher_cocall;
 extern	char	switcher_coaccept[];
+extern	char	switcher_coaccept_copy_start[];
+extern	char	switcher_coaccept_copy_store[];
+extern	char	switcher_coaccept_callee_onfault[];
 extern	int	szswitcher_coaccept;
 
 struct dumperinfo;

@@ -78,6 +78,12 @@ and
 .Fa inlen
 must be multiples of 16.
 .Pp
+If
+.Fn coaccept
+fails, the caller keeps waiting, and the next
+.Fn coaccept
+replies to it.
+.Pp
 Before calling those functions for the first time, one must call
 .Xr cosetup 2
 with
@@ -96,16 +102,15 @@ The
 function will fail if:
 .Bl -tag -width Er
 .It Bq Er EFAULT
-The
-.Fa inbuf
-or
+The memory that
 .Fa outbuf
-arguments point outside the process's allocated address space,
-or the
-.Fa inlen
-or
-.Fa outlen
-reach beyond the allocated memory.
+points to cannot be read, because it is not mapped or its protection
+forbids the access.
+.It Bq Er EPROT
+The
+.Fa outbuf
+argument is not a valid capability, lacks the permission for the copy,
+or has bounds smaller than the length copied.
 .It Bq Er EINVAL
 The
 .Fa cookiep ,
