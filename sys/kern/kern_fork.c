@@ -315,6 +315,9 @@ fork_norfproc(struct thread *td, int flags)
 {
 	struct proc *p1;
 	int error;
+#if __has_feature(capabilities)
+	bool has_scb;
+#endif
 
 	KASSERT((flags & RFPROC) == 0,
 	    ("fork_norfproc called with RFPROC set"));
@@ -334,6 +337,26 @@ fork_norfproc(struct thread *td, int flags)
 		}
 		PROC_UNLOCK(p1);
 	}
+
+#if __has_feature(capabilities)
+	/*
+	 * Without RFMEM, vm_forkproc() gives p1 its own copy of its vmspace
+	 * if anything else holds a reference to that vmspace.  The copy
+	 * leaves out every SCB, as the kernel owns them, but each thread's
+	 * td_scb would still point to its SCB, so the kernel would kill p1 at
+	 * that thread's next syscall.  So fail, whether or not another
+	 * process shares the vmspace now.
+	 */
+	if ((flags & RFMEM) == 0) {
+		PROC_LOCK(p1);
+		has_scb = colocation_proc_has_scb(p1);
+		PROC_UNLOCK(p1);
+		if (has_scb) {
+			error = EOPNOTSUPP;
+			goto fail;
+		}
+	}
+#endif
 
 	error = vm_forkproc(td, NULL, NULL, NULL, flags);
 	if (error != 0)
