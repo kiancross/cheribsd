@@ -1186,6 +1186,78 @@ CHERIBSDTEST(colocation_coaccept_bad_output_buffer,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_COCALL_BAD_INPUT_BUFFER_SERVICE \
+	"colocation_cocall_bad_input_buffer"
+
+static void __dead2
+cocall_bad_input_buffer_callee(void)
+{
+	intcap_t buf = 0;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_COCALL_BAD_INPUT_BUFFER_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/*
+	 * The first cocall's input buffer is untagged, so this reply fails the
+	 * first cocall, and this coaccept() returns with the second cocall.
+	 */
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "coaccept returned");
+}
+
+CHERIBSDTEST(colocation_cocall_bad_input_buffer,
+    "Check that a cocall with an untagged input buffer fails with EPROT "
+    "when the reply reaches it, and that the callee then receives the "
+    "next cocall",
+    .ct_child_func = cocall_bad_input_buffer_callee,
+    .ct_xfail_reason =
+	"The reply's copy faults in the switcher, so the callee gets SIGPROT, "
+	"and when the callee exits the kernel kills the caller")
+{
+	void *target;
+	intcap_t buf = 0;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_COCALL_BAD_INPUT_BUFFER_SERVICE,
+	    pid);
+
+	if (cocall(target, &buf, sizeof(buf), cheri_cleartag(&buf),
+	    sizeof(buf)) != -1)
+		cheribsdtest_failure_errx(
+		    "cocall with an untagged input buffer succeeded");
+
+	if (errno != EPROT)
+		cheribsdtest_failure_errx("cocall with an untagged input "
+		    "buffer failed with errno %d, expected EPROT", errno);
+
+	/*
+	 * Check that the reply released the callee's lock and left the
+	 * callee waiting for its next call: otherwise this cocall fails or
+	 * never returns.
+	 */
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	cheribsdtest_success();
+}
+
 static void
 bad_target_cocall(void *target, const char *what)
 {
