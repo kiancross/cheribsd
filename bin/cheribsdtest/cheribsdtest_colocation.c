@@ -1150,6 +1150,71 @@ CHERIBSDTEST(colocation_misaligned_buffer,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_MISALIGNED_COOKIE_SERVICE	"colocation_misaligned_cookie"
+
+static void __dead2
+misaligned_cookie_callee(void)
+{
+	void *cookie[2];
+	void *misaligned = (char *)cookie + MISALIGNED_POINTER_OFFSET;
+	intcap_t buf = 0;
+	int error;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	/*
+	 * Register first, because a coaccept() that accepts the misaligned
+	 * cookie pointer waits for a cocall.  Without the service, the caller
+	 * could not make that cocall, and the test would time out.
+	 */
+	if (coregister(COLOCATION_MISALIGNED_COOKIE_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	error = 0;
+	if (coaccept(misaligned, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		error = errno;
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	buf = error;
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "coaccept returned");
+}
+
+CHERIBSDTEST(colocation_coaccept_misaligned_cookie,
+    "Check that a coaccept with a cookie pointer that is not 16-byte "
+    "aligned fails with EINVAL",
+    .ct_child_func = misaligned_cookie_callee,
+    .ct_xfail_reason =
+	"coaccept() accepts a misaligned cookie pointer, and the cocall's "
+	"store through it faults in the switcher, so the caller gets SIGBUS")
+{
+	void *target;
+	intcap_t buf = 0;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_MISALIGNED_COOKIE_SERVICE, pid);
+
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+	if (buf != EINVAL)
+		cheribsdtest_failure_errx("callee's coaccept with a misaligned "
+		    "cookie pointer gave errno %jd, expected EINVAL",
+		    (intmax_t)buf);
+
+	cheribsdtest_success();
+}
+
 CHERIBSDTEST(colocation_captofd_wrong_type,
     "Check that captofd(2) on a capability sealed with the wrong type fails "
     "with EINVAL")
