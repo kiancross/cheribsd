@@ -148,11 +148,15 @@ argument is not a multiple of 16.
 .It Bq Er EFAULT
 The memory that
 .Fa outbuf
-points to cannot be read, because it is not mapped or its protection
+points to cannot be read, or the memory that
+.Fa inbuf
+points to cannot be written, because it is not mapped or its protection
 forbids the access.
 .It Bq Er EPROT
 The
 .Fa outbuf
+or
+.Fa inbuf
 argument is not a valid capability, lacks the permission for the copy,
 or has bounds smaller than the length copied.
 .El

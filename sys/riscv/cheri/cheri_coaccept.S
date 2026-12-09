@@ -139,7 +139,8 @@ SWITCHER_ENTRY(switcher_coaccept)
 	 */
 	SWITCHER_COPY caller, ca3, a4, a0, \
 	    start_label=switcher_coaccept_copy_start, \
-	    store_label=switcher_coaccept_copy_store
+	    store_label=switcher_coaccept_copy_store, \
+	    end_label=switcher_coaccept_copy_end
 
 	/*
 	 * Restore the caller's context.
@@ -186,9 +187,12 @@ SWITCHER_ENTRY(switcher_coaccept)
 .Ltarget_failed:
 	li	a0, ECONNRESET
 
+SWITCHER_LABEL(switcher_coaccept_caller_onfault)
 	/*
 	 * Fail the caller's cocall with the errno in a0: switch to the caller
-	 * as a reply does, but without the copy.
+	 * as a reply does, and leave the callee waiting for its next call.
+	 * The kernel also resumes here, with the copy's errno in a0, when the
+	 * store into the caller's input buffer faults.
 	 */
 	SWITCHER_RESTORE caller
 	clc	ct1, SCB_RUNNER_SCB(callee)

@@ -770,6 +770,8 @@ static const struct switcher_fault_window {
 	    switcher_cocall_cookie_end, switcher_cocall_callee_onfault },
 	{ switcher_coaccept, switcher_coaccept_copy_start,
 	    switcher_coaccept_copy_store, switcher_coaccept_callee_onfault },
+	{ switcher_coaccept, switcher_coaccept_copy_store,
+	    switcher_coaccept_copy_end, switcher_coaccept_caller_onfault },
 };
 
 /*
