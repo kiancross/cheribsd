@@ -369,7 +369,7 @@ END(coaccept_then_vacate_with_fp_markers)
 /*
  * ssize_t enter_switcher_with_markers(void *code, void *data,
  *     void *target_or_cookiep, const struct switcher_regset *markers,
- *     struct switcher_regset *values);
+ *     struct switcher_regset *values, const void *outbuf);
  *
  * Loads markers into c19-c28, q8-q15, FPCR, FPSR, and CTPIDR_EL0, enters
  * the switcher through the sealed pair code and data, and stores those
@@ -377,8 +377,9 @@ END(coaccept_then_vacate_with_fp_markers)
  * _cosetup() and picks the direction: with a cocall pair,
  * target_or_cookiep is the callee; with a coaccept pair, it is coaccept()'s
  * cookiep argument, where the switcher stores a value identifying the
- * caller (the tests pass NULL).  Returns the length received, or a negated
- * errno.
+ * caller (the tests pass NULL).  The switcher sends SCRATCH_SIZE bytes from
+ * outbuf, or from the scratch buffer if outbuf is NULL.  Returns the length
+ * received, or a negated errno.
  *
  * CTPIDR_EL0 is the TLS pointer, so no C code may run while it holds a
  * marker.  The helper puts back the real CTPIDR_EL0, FPCR, and FPSR
@@ -431,6 +432,9 @@ ENTRY(enter_switcher_with_markers)
 
 	/* The switcher's outbuf, outlen, inbuf, and inlen. */
 	mov	REG(3), REGN(sp)
+	cbz	x5, .Loutbuf_set
+	mov	REG(3), REG(5)
+.Loutbuf_set:
 	mov	x4, #SCRATCH_SIZE
 	mov	REG(5), REGN(sp)
 	mov	x6, #SCRATCH_SIZE
