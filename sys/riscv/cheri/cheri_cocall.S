@@ -148,7 +148,7 @@ SWITCHER_ENTRY(switcher_cocall)
 	SWITCHER_COPY callee, ca3, a4, a0, switcher_cocall_copy_start, \
 	    switcher_cocall_copy_end
 
-	li	t0, 0
+	SWITCHER_CLEAR_ERROR_FLAG
 
 .Lreturn:
 	SWITCHER_RETURN
@@ -168,7 +168,7 @@ SWITCHER_ENTRY(switcher_cocall)
 	 * No: length zero means we need to return error encoded as offset.
 	 */
 	cgetoffset	a0, ct1
-	li	t0, 1
+	SWITCHER_SET_ERROR_FLAG
 	j	.Lreturn
 
 SWITCHER_LABEL(switcher_cocall_copy_onfault)
@@ -188,7 +188,7 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 
 	SWITCHER_RESTORE caller
 
-	li	t0, 1
+	SWITCHER_SET_ERROR_FLAG
 	j	.Lreturn
 
 END(switcher_cocall)
