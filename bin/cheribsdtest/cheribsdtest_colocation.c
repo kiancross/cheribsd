@@ -1188,10 +1188,7 @@ misaligned_cookie_callee(void)
 CHERIBSDTEST(colocation_coaccept_misaligned_cookie,
     "Check that a coaccept with a cookie pointer that is not 16-byte "
     "aligned fails with EINVAL",
-    .ct_child_func = misaligned_cookie_callee,
-    .ct_xfail_reason =
-	"coaccept() accepts a misaligned cookie pointer, and the cocall's "
-	"store through it faults in the switcher, so the caller gets SIGBUS")
+    .ct_child_func = misaligned_cookie_callee)
 {
 	void *target;
 	intcap_t buf = 0;

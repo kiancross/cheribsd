@@ -63,6 +63,12 @@ SWITCHER_ENTRY(switcher_coaccept)
 	BRANCH_IF_NOT_MULTIPLE_OF_16 x5, .Linvalid_argument
 
 	/*
+	 * A cocall stores a capability through the cookie pointer, which
+	 * must be 16-byte aligned.
+	 */
+	BRANCH_IF_NOT_MULTIPLE_OF_16 x2, .Linvalid_argument
+
+	/*
 	 * Save the callee's CPU context in the callee's control block.
 	 *
 	 * XXX: Make sure the IDC is cleared if we get a signal while here.
