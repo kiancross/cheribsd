@@ -57,12 +57,14 @@
 SWITCHER_ENTRY(switcher_coaccept)
 	/*
 	 * SWITCHER_COPY copies only multiples of 16 bytes, and a capability
-	 * load or store faults unless its address is 16-byte aligned.
+	 * load or store, such as a cocall's store through the cookie pointer,
+	 * faults unless its address is 16-byte aligned.
 	 */
 	BRANCH_IF_NOT_MULTIPLE_OF_16 a4, .Linvalid_argument
 	BRANCH_IF_NOT_MULTIPLE_OF_16 a6, .Linvalid_argument
 	BRANCH_IF_NOT_MULTIPLE_OF_16 a3, .Linvalid_argument
 	BRANCH_IF_NOT_MULTIPLE_OF_16 a5, .Linvalid_argument
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a2, .Linvalid_argument
 
 	/*
 	 * Save the callee's stack pointer and return address (PCC)

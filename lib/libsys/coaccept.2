@@ -68,7 +68,8 @@ is not NULL, the capability it points at will be set to an opaque
 token that uniquely identifies the caller; the token can be passed to
 .Xr cocachedcallerpid 3 .
 The
-.Fa outbuf
+.Fa cookiep ,
+.Fa outbuf ,
 and
 .Fa inbuf
 arguments must be 16-byte aligned, and
@@ -107,7 +108,8 @@ or
 reach beyond the allocated memory.
 .It Bq Er EINVAL
 The
-.Fa outbuf
+.Fa cookiep ,
+.Fa outbuf ,
 or
 .Fa inbuf
 argument is not 16-byte aligned, or the
