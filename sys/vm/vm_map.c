@@ -5031,11 +5031,17 @@ vm_map_delete(vm_map_t map, vm_offset_t start, vm_offset_t end,
 		/*
 		 * Wait for wiring or unwiring of an entry to complete.
 		 * Also wait for any system wirings to disappear on
-		 * user maps.
+		 * user maps, except on a kernel-owned entry.  A
+		 * thread's switcher control block is such an entry,
+		 * and it stays wired for as long as it is mapped, so
+		 * the wait would never end.  The kernel deletes a
+		 * wired one only with the whole map, when no thread
+		 * can hold a temporary wiring on it.
 		 */
 		if ((entry->eflags & MAP_ENTRY_IN_TRANSITION) != 0 ||
 		    (vm_map_pmap(map) != kernel_pmap &&
-		    vm_map_entry_system_wired_count(entry) != 0)) {
+		    vm_map_entry_system_wired_count(entry) != 0 &&
+		    entry->owner != 0)) {
 			unsigned int last_timestamp;
 			vm_offset_t saved_start;
 
