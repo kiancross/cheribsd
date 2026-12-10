@@ -61,6 +61,12 @@ SWITCHER_ENTRY(switcher_coaccept)
 	BRANCH_IF_NOT_MULTIPLE_OF_16 a5, .Linvalid_argument
 
 	/*
+	 * A cocall stores a capability through the cookie pointer, which
+	 * must be 16-byte aligned.
+	 */
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a2, .Linvalid_argument
+
+	/*
 	 * Save the callee's stack pointer and return address (PCC)
 	 * in the callee's control block.
 	 *
