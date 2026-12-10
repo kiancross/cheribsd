@@ -128,10 +128,14 @@ or
 .Xr coregister 2 .
 .It Bq Er EINVAL
 The
+.Fa outbuf
+or
+.Fa inbuf
+argument is not 16-byte aligned, or
 .Fa outlen
 or
 .Fa inlen
-argument is not a multiple of 16.
+is not a multiple of 16.
 .It Bq Er EFAULT
 The memory that
 .Fa outbuf

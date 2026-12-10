@@ -49,8 +49,12 @@
 
 SWITCHER_ENTRY(switcher_cocall)
 	/* SWITCHER_COPY copies only multiples of 16 bytes. */
-	BRANCH_IF_NOT_MULTIPLE_OF_16 a4, .Linvalid_length
-	BRANCH_IF_NOT_MULTIPLE_OF_16 a6, .Linvalid_length
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a4, .Linvalid_argument
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a6, .Linvalid_argument
+
+	/* SWITCHER_COPY copies capabilities, which must be 16-byte aligned. */
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a3, .Linvalid_argument
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a5, .Linvalid_argument
 
 	/*
 	 * Save the caller's stack pointer and return address (PCC)
@@ -145,7 +149,7 @@ SWITCHER_LABEL(switcher_cocall_lock_end)
 .Lreturn:
 	SWITCHER_RETURN
 
-.Linvalid_length:
+.Linvalid_argument:
 .Linvalid_target:
 	li	a0, EINVAL
 	SWITCHER_SET_ERROR_FLAG
