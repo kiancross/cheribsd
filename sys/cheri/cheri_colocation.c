@@ -826,6 +826,25 @@ setup_scb(struct thread *td)
 		return (ENOMEM);
 	}
 
+	/*
+	 * Wire the page, so that a swap I/O error cannot fail the kernel's
+	 * reads of the SCB.
+	 */
+	rv = vm_map_wire(map, addr, addr + PAGE_SIZE,
+	    VM_MAP_WIRE_SYSTEM | VM_MAP_WIRE_NOHOLES);
+	if (rv != KERN_SUCCESS) {
+		COLOCATION_DEBUG("vm_map_wire() failed with rv %d", rv);
+
+		/*
+		 * vm_map_remove() refuses to remove a kernel-owned entry from
+		 * curproc's map.
+		 */
+		vm_map_lock(map);
+		(void)vm_map_delete(map, addr, addr + PAGE_SIZE, false);
+		vm_map_unlock(map);
+		return (ENOMEM);
+	}
+
 #ifdef __CHERI_PURE_CAPABILITY__
 	td->td_scb = (void *)addr;
 #else
