@@ -129,11 +129,7 @@ SWITCHER_ENTRY(switcher_coaccept)
 	str	czr, SCB_TARGET_SCB(c8)
 	str	czr, SCB_CALLER_SCB(c29)
 
-	/*
-	 * Return success; clear the carry flag.
-	 */
-	mov	x0, 0
-	adds	x0, x0, x0
+	SWITCHER_CLEAR_ERROR_FLAG
 	mov	x0, x14
 .Lreturn:
 	SWITCHER_RETURN

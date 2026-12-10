@@ -131,7 +131,7 @@ SWITCHER_ENTRY(switcher_coaccept)
 	csc	cnull, SCB_TARGET_SCB(caller)
 	csc	cnull, SCB_CALLER_SCB(callee)
 
-	li	t0, 0
+	SWITCHER_CLEAR_ERROR_FLAG
 
 .Lreturn:
 	SWITCHER_RETURN
