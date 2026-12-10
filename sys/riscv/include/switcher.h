@@ -113,6 +113,15 @@ SWITCHER_LABEL(\end_label)
 	.endif
 	.endm
 
+/* The libc stub returns a0 as an errno when t0 is non-zero. */
+	.macro	SWITCHER_SET_ERROR_FLAG
+	li	t0, 1
+	.endm
+
+	.macro	SWITCHER_CLEAR_ERROR_FLAG
+	li	t0, 0
+	.endm
+
 /*
  * Zero every register that could leak another process's values, and return.
  * Leave a0 and t0, which hold the return value and the error flag, and ra and

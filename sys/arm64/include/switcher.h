@@ -204,6 +204,15 @@ SWITCHER_LABEL(\end_label)
 	.endif
 	.endm
 
+/* The libc stub returns x0 as an errno when the carry flag is set. */
+	.macro	SWITCHER_SET_ERROR_FLAG
+	subs	xzr, xzr, xzr
+	.endm
+
+	.macro	SWITCHER_CLEAR_ERROR_FLAG
+	adds	xzr, xzr, xzr
+	.endm
+
 /*
  * Zero every register that could leak another process's values, and return.
  * Leave x0, which holds the return value, and x10, x19-x28, x30, and csp,

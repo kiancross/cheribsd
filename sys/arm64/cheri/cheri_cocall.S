@@ -148,11 +148,7 @@ SWITCHER_ENTRY(switcher_cocall)
 	SWITCHER_COPY c8, c3, x4, x14, switcher_cocall_copy_start, \
 	    switcher_cocall_copy_end
 
-	/*
-	 * We're returning success; clear the carry flag.
-	 */
-	mov	x0, 0
-	adds	x0, x0, x0
+	SWITCHER_CLEAR_ERROR_FLAG
 	mov	x0, x14
 .Lreturn:
 	SWITCHER_RETURN
@@ -169,10 +165,9 @@ SWITCHER_ENTRY(switcher_cocall)
 
 	/*
 	 * No: length zero means we need to return error encoded as offset.
-	 * Set the carry bit to let the libc stub know it's an error.
 	 */
 	gcoff	x0, c9
-	subs	x0, x0, #0
+	SWITCHER_SET_ERROR_FLAG
 	b	.Lreturn
 
 SWITCHER_LABEL(switcher_cocall_copy_onfault)
