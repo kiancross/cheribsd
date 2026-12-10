@@ -54,9 +54,14 @@
  */
 
 SWITCHER_ENTRY(switcher_coaccept)
-	/* SWITCHER_COPY copies only multiples of 16 bytes. */
-	BRANCH_IF_NOT_MULTIPLE_OF_16 x4, .Linvalid_length
-	BRANCH_IF_NOT_MULTIPLE_OF_16 x6, .Linvalid_length
+	/*
+	 * SWITCHER_COPY copies only multiples of 16 bytes, and a capability
+	 * load or store faults unless its address is 16-byte aligned.
+	 */
+	BRANCH_IF_NOT_MULTIPLE_OF_16 x4, .Linvalid_argument
+	BRANCH_IF_NOT_MULTIPLE_OF_16 x6, .Linvalid_argument
+	BRANCH_IF_NOT_MULTIPLE_OF_16 x3, .Linvalid_argument
+	BRANCH_IF_NOT_MULTIPLE_OF_16 x5, .Linvalid_argument
 
 	/*
 	 * Save the callee's CPU context in the callee's control block.
@@ -146,7 +151,7 @@ SWITCHER_ENTRY(switcher_coaccept)
 .Lreturn:
 	SWITCHER_RETURN
 
-.Linvalid_length:
+.Linvalid_argument:
 	mov	x0, #EINVAL
 	SWITCHER_SET_ERROR_FLAG
 	b	.Lreturn

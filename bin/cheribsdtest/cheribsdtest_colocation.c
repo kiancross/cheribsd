@@ -1122,10 +1122,7 @@ misaligned_buffer_cocall(void *target, const void *outbuf, void *inbuf,
 CHERIBSDTEST(colocation_misaligned_buffer,
     "Check that a cocall or coaccept with a buffer that is not 16-byte "
     "aligned fails with EINVAL",
-    .ct_child_func = misaligned_buffer_callee,
-    .ct_xfail_reason =
-	"cocall() and coaccept() assert that each buffer is 16-byte aligned, "
-	"so the process aborts instead of getting EINVAL")
+    .ct_child_func = misaligned_buffer_callee)
 {
 	void *target;
 	intcap_t buf[2] = { 0 };

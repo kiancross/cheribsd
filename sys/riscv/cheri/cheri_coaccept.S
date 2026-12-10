@@ -55,9 +55,14 @@
 #define	callee	ct6
 
 SWITCHER_ENTRY(switcher_coaccept)
-	/* SWITCHER_COPY copies only multiples of 16 bytes. */
-	BRANCH_IF_NOT_MULTIPLE_OF_16 a4, .Linvalid_length
-	BRANCH_IF_NOT_MULTIPLE_OF_16 a6, .Linvalid_length
+	/*
+	 * SWITCHER_COPY copies only multiples of 16 bytes, and a capability
+	 * load or store faults unless its address is 16-byte aligned.
+	 */
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a4, .Linvalid_argument
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a6, .Linvalid_argument
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a3, .Linvalid_argument
+	BRANCH_IF_NOT_MULTIPLE_OF_16 a5, .Linvalid_argument
 
 	/*
 	 * Save the callee's stack pointer and return address (PCC)
@@ -150,7 +155,7 @@ SWITCHER_ENTRY(switcher_coaccept)
 .Lreturn:
 	SWITCHER_RETURN
 
-.Linvalid_length:
+.Linvalid_argument:
 	li	a0, EINVAL
 	SWITCHER_SET_ERROR_FLAG
 	j	.Lreturn
