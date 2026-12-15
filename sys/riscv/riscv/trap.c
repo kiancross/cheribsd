@@ -652,7 +652,7 @@ do_trap_user(struct trapframe *frame)
 	case SCAUSE_ECALL_USER:
 		frame->tf_sepc += 4;	/* Next instruction */
 #if __has_feature(capabilities)
-		if (!colocation_vacate_or_sleep(td)) {
+		if (!colocation_vacate_or_sleep(td, COLOCATION_TRAP_SYSCALL)) {
 			/*
 			 * The code on this thread could not be moved back to
 			 * its home thread.  Restart the syscall to try again.

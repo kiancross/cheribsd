@@ -197,11 +197,18 @@ void	init_linker_file_cap_relocs(const void *start_relocs,
  * Functions to manage IPC between coprocesses.
  */
 struct trapframe;
+
+enum colocation_trap_kind {
+	COLOCATION_TRAP_SYSCALL,
+	COLOCATION_TRAP_FAULT,
+};
+
 void	colocation_cleanup(struct thread *td);
 struct thread	*colocation_guest_home(struct thread *td);
 bool	colocation_proc_has_scb(struct proc *p);
 void	colocation_thread_exit(struct thread *td);
-bool	colocation_vacate_or_sleep(struct thread *td);
+bool	colocation_vacate_or_sleep(struct thread *td,
+	    enum colocation_trap_kind kind);
 bool	colocation_switcher_onfault(struct thread *td,
 	    struct trapframe *trapframe, int error);
 bool	colocation_pc_in_switcher(struct thread *td,

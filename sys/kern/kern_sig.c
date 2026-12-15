@@ -2228,57 +2228,44 @@ trapsignal(struct thread *td, ksiginfo_t *ksi)
 {
 	struct sigacts *ps;
 	struct proc *p;
-#if __has_feature(capabilities)
-	struct thread *origtd, *hometd;
-#endif
 	sigset_t sigmask;
-	bool has_guest = false;
 	int sig;
 
 #if __has_feature(capabilities)
 	/*
-	 * A trap on a thread that has a guest comes from the guest's code,
-	 * so queue the signal to the guest's home thread.
+	 * A trap on a thread that has a guest comes from the guest's code, so
+	 * send that code home, where the trapping instruction runs again and
+	 * traps in the guest's process.  If the home thread is not yet waiting
+	 * for the code, td sleeps briefly, and the instruction traps here
+	 * again.
+	 *
+	 * A fault in a switcher stays with td's process: the switchers turn the
+	 * faults that bad arguments cause into errors, so any other fault there
+	 * is a switcher bug, not the guest's.
+	 *
+	 * XXX: a single-step trap, a hardware breakpoint, or a watchpoint is
+	 * set on td by a debugger and does not recur on the home thread, so it
+	 * is lost.
 	 */
-	origtd = td;
-	hometd = colocation_guest_home(td);
-	if (hometd != NULL) {
-		//printf("%s: bingo, td %p, hometd %p\n", __func__, td, hometd);
-		has_guest = true;
-		td = hometd;
+	if (colocation_guest_home(td) != NULL &&
+	    !colocation_pc_in_switcher(td, td->td_frame)) {
+		(void)colocation_vacate_or_sleep(td, COLOCATION_TRAP_FAULT);
+		return;
 	}
-
-retry:
 #endif
+
 	p = td->td_proc;
 	sig = ksi->ksi_signo;
 	KASSERT(_SIG_VALID(sig), ("invalid signal"));
 
 	sigfastblock_fetch(td);
 	PROC_LOCK(p);
-
-#if __has_feature(capabilities)
-	/*
-	 * XXX-JHB: If the guest's process has exited, then deliver the
-	 * signal to the original thread.  We can't just ignore the
-	 * signal as the current thread will just keep looping
-	 * retrying the faulting instruction.
-	 */
-	if (has_guest && p->p_state != PRS_NORMAL) {
-		PROC_UNLOCK(p);
-		td = origtd;
-		has_guest = false;
-		goto retry;
-	}
-#endif
-
 	ps = p->p_sigacts;
 	mtx_lock(&ps->ps_mtx);
 	sigmask = td->td_sigmask;
 	if (td->td_sigblock_val != 0)
 		SIGSETOR(sigmask, fastblock_mask);
-	if (!has_guest &&
-	    (p->p_flag & P_TRACED) == 0 && SIGISMEMBER(ps->ps_sigcatch, sig) &&
+	if ((p->p_flag & P_TRACED) == 0 && SIGISMEMBER(ps->ps_sigcatch, sig) &&
 	    !SIGISMEMBER(sigmask, sig)) {
 #ifdef KTRACE
 		if (KTRPOINT(curthread, KTR_PSIG))
