@@ -2875,10 +2875,7 @@ colocation_fault_while_hosted_child(void)
 CHERIBSDTEST(colocation_fault_while_hosted,
     "Check that a fault in hosted code interrupts that code at the faulting "
     "instruction and runs the hosted process's handler",
-    .ct_child_func = colocation_fault_while_hosted_child,
-    .ct_xfail_reason =
-	"The kernel delivers the signal to the process's home thread, so the "
-	"handler interrupts its wait in coaccept(), not the faulting code")
+    .ct_child_func = colocation_fault_while_hosted_child)
 {
 	run_colocated_children(2, "fault not delivered at the faulting "
 	    "instruction");

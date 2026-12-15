@@ -839,7 +839,7 @@ do_el0_sync(struct thread *td, struct trapframe *frame)
 	case EXCP_SVC32:
 	case EXCP_SVC64:
 #if __has_feature(capabilities)
-		if (!colocation_vacate_or_sleep(td)) {
+		if (!colocation_vacate_or_sleep(td, COLOCATION_TRAP_SYSCALL)) {
 			/*
 			 * The code on this thread could not be moved back to
 			 * its home thread.  Restart the syscall to try again.
