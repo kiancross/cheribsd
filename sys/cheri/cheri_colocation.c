@@ -128,8 +128,9 @@ struct sx		switcher_lock;
 #define	SWITCHER_UNLOCK()	sx_xunlock(&switcher_lock)
 
 #define	COVACATE_WCHAN(td)	(&(td)->td_scb)
+#define	VACATE_WCHAN(hometd)	((const void *)(hometd))
 
-/* Sleep for about 10 ms between retries. */
+/* Sleep for at most about 10 ms between retries. */
 #define	VACATE_SLEEP_TICKS	(hz / 100)
 
 /*
@@ -555,7 +556,9 @@ colocation_send_pcb_state_home(struct thread *runnertd, struct thread *hometd)
  * makes its first coaccept().
  *
  * Return false, without swapping, if the home thread has exited (td's process
- * is then killed) or is not asleep in covacate(2).
+ * is then killed) or is not asleep in covacate(2).  In the second case, unless
+ * the home thread is on its way to sleep there, first sleep until it enters
+ * covacate(2), for at most about 10 ms.
  */
 static bool
 colocation_vacate(struct thread *td,
@@ -564,6 +567,8 @@ colocation_vacate(struct thread *td,
 	struct switchercb * __capability tdcap;
 	struct thread *hometd;
 	struct trapframe hometrapframe;
+	bool queued;
+	bool retry_at_once;
 	bool vacant;
 
 	/*
@@ -603,26 +608,39 @@ colocation_vacate(struct thread *td,
 	 *  - On arm64, hometd's FP state and its CTPIDR_EL0 and Restricted
 	 *    registers must be saved in its pcb, where
 	 *    colocation_send_pcb_state_home() overwrites them.  Until hometd
-	 *    switches out (indicated by TD_IS_SLEEPING), they can still be in
-	 *    the CPU's registers.
+	 *    switches out, they can still be in the CPU's registers.
 	 *
 	 *  - The wakeup below must reach hometd.  If hometd had entered
 	 *    covacate(2) but were not yet asleep, the wakeup would come before
 	 *    the sleep and be lost.
 	 *
 	 * Holding hometd's thread lock stops anything from waking hometd
-	 * between this check and the end of the swap.
+	 * between this check and the end of the swap.  If hometd is asleep,
+	 * thread_lock() returns only after hometd has switched out.
 	 */
 	thread_lock(hometd);
-	vacant = TD_IS_SLEEPING(hometd) &&
-	    hometd->td_wchan == COVACATE_WCHAN(hometd);
+	queued = hometd->td_wchan == COVACATE_WCHAN(hometd);
+	vacant = queued && TD_IS_SLEEPING(hometd);
 
 	/*
 	 * XXX: if hometd hosts a guest, td retries for as long as that guest
 	 * stays.
 	 */
 	if (!vacant) {
+		/*
+		 * If hometd is on the sleep queue and running, it is on another
+		 * CPU, about to switch out or to return for a pending signal,
+		 * so td retries at once.  Otherwise, td sleeps until hometd
+		 * enters covacate(2) and wakes td.  hometd sends that wakeup
+		 * before it goes on the sleep queue, so a hometd that is on the
+		 * queue but not running (preempted or stopped) has already sent
+		 * it, and td's sleep then ends only at its timeout.
+		 */
+		retry_at_once = queued && TD_IS_RUNNING(hometd);
 		thread_unlock(hometd);
+		if (!retry_at_once)
+			(void)msleep(VACATE_WCHAN(hometd), &switcher_lock, 0,
+			    "vacate", VACATE_SLEEP_TICKS);
 		SWITCHER_UNLOCK();
 		return (false);
 	}
@@ -703,16 +721,15 @@ colocation_vacate(struct thread *td,
 }
 
 /*
- * Called through colocation_vacate_or_sleep() on each syscall, from trap(), and
- * on each fault of a guest's code, from trapsignal().  A guest's syscall or
- * fault on td's thread must be handled on the guest's home thread, as the
- * guest's process, so send the guest's code home.  Return false if the home
- * thread has exited (td's process is then killed) or is not asleep in
- * covacate(2).  Also return false, and kill td's process, if td's SCB cannot be
- * read.
+ * Called on each syscall, from trap(), and on each fault of a guest's code,
+ * from trapsignal().  A guest's syscall or fault on td's thread must be handled
+ * on the guest's home thread, as the guest's process, so send the guest's code
+ * home.  Return false if the home thread has exited (td's process is then
+ * killed) or is not asleep in covacate(2), perhaps after a short sleep.  Also
+ * return false, and kill td's process, if td's SCB cannot be read.
  */
-static bool
-colocation_vacate_if_hosting(struct thread *td, enum colocation_trap_kind kind)
+bool
+colocation_vacate_or_sleep(struct thread *td, enum colocation_trap_kind kind)
 {
 	struct switchercb * __capability guestcap;
 
@@ -732,22 +749,6 @@ colocation_vacate_if_hosting(struct thread *td, enum colocation_trap_kind kind)
 	colocation_restore_own_sysregs(td);
 #endif
 	return (true);
-}
-
-/*
- * Like colocation_vacate_if_hosting(), but sleep briefly before returning
- * false, so that td's retries do not delay the home thread (due to CPU and
- * switcher_lock contention).
- */
-bool
-colocation_vacate_or_sleep(struct thread *td, enum colocation_trap_kind kind)
-{
-
-	if (colocation_vacate_if_hosting(td, kind))
-		return (true);
-
-	pause("vacate", VACATE_SLEEP_TICKS);
-	return (false);
 }
 
 bool
@@ -1176,6 +1177,12 @@ kern_covacate(struct thread *td)
 	    /* do nothing */);
 
 	SWITCHER_LOCK();
+
+	/*
+	 * A thread that tried to send code home to td before td was asleep here
+	 * sleeps until this wakeup, and then tries again.
+	 */
+	wakeup(VACATE_WCHAN(td));
 	(void)msleep(COVACATE_WCHAN(td), &switcher_lock,
 	    PPAUSE | PCATCH, "covacate", 0);
 	SWITCHER_UNLOCK();

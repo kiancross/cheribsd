@@ -2236,7 +2236,7 @@ trapsignal(struct thread *td, ksiginfo_t *ksi)
 	 * A trap on a thread that has a guest comes from the guest's code, so
 	 * send that code home, where the trapping instruction runs again and
 	 * traps in the guest's process.  If the home thread is not yet waiting
-	 * for the code, td sleeps briefly, and the instruction traps here
+	 * for the code, td may sleep briefly, and the instruction traps here
 	 * again.
 	 *
 	 * A fault in a switcher stays with td's process: the switchers turn the
