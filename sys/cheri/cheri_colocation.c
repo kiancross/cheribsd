@@ -1392,8 +1392,11 @@ sys_capfromfd(struct thread *td, struct capfromfd_args *uap)
 	fcap = (void * __capability)fp;
 	fcap = cheri_seal(fcap, capfd_sealcap);
 	error = sucap(uap->capp, (intcap_t)fcap) == 0 ? 0 : EFAULT;
-	if (error != 0)
+	if (error != 0) {
 		COLOCATION_DEBUG("sucap error %d", error);
+		fdrop(fp, curthread);
+		return (error);
+	}
 
 	/*
 	 * XXX: We never free that fp.  Plan is to use garbage collection
@@ -1402,7 +1405,7 @@ sys_capfromfd(struct thread *td, struct capfromfd_args *uap)
 	 *      need a mechanism to prevent address reuse for the sealed cap.
 	 */
 
-	return (error);
+	return (0);
 }
 
 int

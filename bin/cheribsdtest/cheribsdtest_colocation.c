@@ -1120,10 +1120,7 @@ CHERIBSDTEST(colocation_captofd_bad_fdp,
 
 CHERIBSDTEST(colocation_capfromfd_bad_capp,
     "Check that capfromfd(2) with a capp that cannot be written fails with "
-    "EFAULT and keeps no reference that would hold the file open",
-    .ct_xfail_reason =
-	"capfromfd(2) keeps its reference to the file when it fails to "
-	"write capp")
+    "EFAULT and keeps no reference that would hold the file open")
 {
 	int fds[2];
 	char c;
