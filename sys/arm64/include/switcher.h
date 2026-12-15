@@ -94,10 +94,20 @@
 /*
  * Save the context in the SCB at scb: csp, cra, q8-q15, FPCR, FPSR,
  * c19-c28, and the TLS pointer.
+ *
+ * If start_label and end_label are given, define them as global labels around
+ * the first store, the save's first access to the SCB, so that it can have a
+ * fault window.
  */
-	.macro	SWITCHER_SAVE scb
+	.macro	SWITCHER_SAVE scb, start_label=, end_label=
 	mov	c10, csp
+	.ifnb \start_label
+SWITCHER_LABEL(\start_label)
+	.endif
 	str	c10, SCB_CSP(\scb)
+	.ifnb \end_label
+SWITCHER_LABEL(\end_label)
+	.endif
 	str	c30, SCB_CRA(\scb)
 
 	str	q8, SCB_Q8(\scb)

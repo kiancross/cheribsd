@@ -1972,10 +1972,7 @@ fork_without_cosetup_child(void)
 CHERIBSDTEST(colocation_fork_without_cosetup,
     "Check that cocall() and coaccept() fail with ENOLINK in a child of "
     "fork() that has not called cosetup() but inherited its parent's "
-    "cosetup() context",
-    .ct_xfail_reason =
-	"The switcher accesses memory at the parent's SCB address, which is "
-	"unmapped in the child, killing it with SIGSEGV")
+    "cosetup() context")
 {
 	pid_t child;
 	int status;

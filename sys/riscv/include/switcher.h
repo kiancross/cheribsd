@@ -72,9 +72,19 @@
 
 /*
  * Save the stack pointer and return address in the SCB at scb.
+ *
+ * If start_label and end_label are given, define them as global labels around
+ * the first store, the save's first access to the SCB, so that it can have a
+ * fault window.
  */
-	.macro	SWITCHER_SAVE scb
+	.macro	SWITCHER_SAVE scb, start_label=, end_label=
+	.ifnb \start_label
+SWITCHER_LABEL(\start_label)
+	.endif
 	csc	csp, SCB_CSP(\scb)
+	.ifnb \end_label
+SWITCHER_LABEL(\end_label)
+	.endif
 	csc	cra, SCB_CRA(\scb)
 	.endm
 

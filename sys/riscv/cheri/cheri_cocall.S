@@ -62,7 +62,8 @@ SWITCHER_ENTRY(switcher_cocall)
 	 *
 	 * XXX: Make sure the IDC is cleared if we get a signal while here.
 	 */
-	SWITCHER_SAVE caller
+	SWITCHER_SAVE caller, start_label=switcher_cocall_save_start, \
+	    end_label=switcher_cocall_save_end
 
 	/*
 	 * Save the data transfer args.
@@ -174,6 +175,20 @@ SWITCHER_LABEL(switcher_cocall_cookie_end)
 	 * No: length zero means we need to return error encoded as offset.
 	 */
 	cgetoffset	a0, ct1
+	SWITCHER_SET_ERROR_FLAG
+	j	.Lreturn
+
+SWITCHER_LABEL(switcher_cocall_save_onfault)
+	/*
+	 * The kernel resumes here when the save's first store faults because
+	 * the caller's SCB is not mapped, such as when this process inherited
+	 * the capability to it across fork().  The window covers only that
+	 * store, the switcher's first access to the SCB: the SCB is one page,
+	 * so once the store succeeds, no later access can fault for this
+	 * reason.  The switcher has written nothing, and the caller's
+	 * registers are still its own.
+	 */
+	li	a0, ENOLINK
 	SWITCHER_SET_ERROR_FLAG
 	j	.Lreturn
 
