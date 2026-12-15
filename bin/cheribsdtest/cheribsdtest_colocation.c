@@ -2753,6 +2753,137 @@ CHERIBSDTEST(colocation_signal_while_hosted,
 	run_colocated_children(2, "signal not delivered to hosted code");
 }
 
+#define	COLOCATION_FAULT_HOSTED_SERVICE	"colocation_fault_hosted"
+#define	FAULT_HOSTED_ADD_COUNT		10
+
+/*
+ * Adds 1 to a zeroed register FAULT_HOSTED_ADD_COUNT times, then loads through
+ * an untagged capability, which faults.
+ *
+ * The kernel sends B's code home, where it resumes at the load and faults
+ * again.  Only this second fault reaches the handler.
+ *
+ * If B's code resumes up to FAULT_HOSTED_ADD_COUNT instructions early, some
+ * adds run again and leave more than FAULT_HOSTED_ADD_COUNT in the register.
+ */
+static void
+fault_hosted_count_and_fault(void)
+{
+	intcap_t buf = 0;
+	const void *untagged;
+
+	untagged = cheri_cleartag(&buf);
+
+#if defined(__aarch64__)
+	__asm__ __volatile__ (
+	    "mov x19, xzr\n\t"
+	    ".rept " __XSTRING(FAULT_HOSTED_ADD_COUNT) "\n\t"
+	    "add x19, x19, #1\n\t"
+	    ".endr\n\t"
+	    "ldr x9, [%0]"
+	    : : "C" (untagged) : "x9", "x19");
+#elif defined(__riscv)
+	__asm__ __volatile__ (
+	    "li s1, 0\n\t"
+	    ".rept " __XSTRING(FAULT_HOSTED_ADD_COUNT) "\n\t"
+	    "addi s1, s1, 1\n\t"
+	    ".endr\n\t"
+	    "cld t0, 0(%0)"
+	    : : "C" (untagged) : "t0", "s1");
+#else
+#error "what architecture is this?"
+#endif
+}
+
+static uint64_t
+fault_hosted_count_at_fault(const ucontext_t *uc)
+{
+#if defined(__aarch64__)
+	return ((uint64_t)uc->uc_mcontext.mc_capregs.cap_x[19]);
+#elif defined(__riscv)
+	return ((uint64_t)uc->uc_mcontext.mc_capregs.cp_cs[1]);
+#else
+#error "what architecture is this?"
+#endif
+}
+
+static void
+fault_hosted_handler(int sig __unused, siginfo_t *info, void *arg)
+{
+	/*
+	 * For SIGPROT, si_addr is the address of the faulting instruction,
+	 * so the PC that the signal interrupted should be that address.
+	 */
+	_exit(interrupted_pc(arg) == (ptraddr_t)info->si_addr &&
+	    fault_hosted_count_at_fault(arg) == FAULT_HOSTED_ADD_COUNT ?
+	    0 : EX_SOFTWARE);
+}
+
+static void __dead2
+fault_hosted_callee(void)
+{
+	struct sigaction sa;
+	intcap_t buf = 0;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = fault_hosted_handler;
+	sa.sa_flags = SA_SIGINFO;
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGPROT, &sa, NULL) != 0)
+		err(EX_OSERR, "sigaction");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/*
+	 * No syscall has sent B's code home since A's cocall, so the load
+	 * faults on TA.
+	 */
+	fault_hosted_count_and_fault();
+
+	errx(EX_SOFTWARE, "a load through an untagged capability succeeded");
+}
+
+static void
+colocation_fault_while_hosted_child(void)
+{
+	intcap_t buf = 0;
+	void *target;
+
+	if (coregister_wins(COLOCATION_FAULT_HOSTED_SERVICE))
+		fault_hosted_callee();		/* callee B */
+
+	target = child_wait_for_service(COLOCATION_FAULT_HOSTED_SERVICE);
+
+	/* B never replies: its handler exits with the verdict. */
+	if (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "cocall");
+
+	errx(EX_SOFTWARE, "the callee replied");
+}
+
+/*
+ * Two colocated processes share one vmspace: B is the callee (the coregister
+ * winner) and A is the caller, with kernel threads TA and TB.
+ *
+ *	A>B	=> {TA->B, (A)}
+ *	B faults
+ *
+ * Property under test: the fault interrupts B's code at the faulting
+ * instruction, and B's handler runs.
+ */
+CHERIBSDTEST(colocation_fault_while_hosted,
+    "Check that a fault in hosted code interrupts that code at the faulting "
+    "instruction and runs the hosted process's handler",
+    .ct_child_func = colocation_fault_while_hosted_child,
+    .ct_xfail_reason =
+	"The kernel delivers the signal to the process's home thread, so the "
+	"handler interrupts its wait in coaccept(), not the faulting code")
+{
+	run_colocated_children(2, "fault not delivered at the faulting "
+	    "instruction");
+}
+
 static bool
 is_asleep_in(pid_t pid, const char *wmesg)
 {
