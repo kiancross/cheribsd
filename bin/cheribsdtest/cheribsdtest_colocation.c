@@ -1857,6 +1857,69 @@ CHERIBSDTEST(colocation_cocall_after_fork,
 	cheribsdtest_success();
 }
 
+static void
+fork_without_cosetup_check_returned_enolink(const char *call, ssize_t ret)
+{
+
+	if (ret != -1)
+		errx(EX_SOFTWARE, "%s returned %zd, expected -1", call, ret);
+
+	if (errno != ENOLINK)
+		errx(EX_SOFTWARE, "%s failed with errno %d, expected ENOLINK",
+		    call, errno);
+}
+
+static void __dead2
+fork_without_cosetup_child(void)
+{
+	intcap_t buf = 0;
+
+	/*
+	 * The switcher accesses the caller's SCB before it touches the target,
+	 * so the target is never used and can be NULL.
+	 */
+	fork_without_cosetup_check_returned_enolink("cocall",
+	    cocall(NULL, &buf, sizeof(buf), &buf, sizeof(buf)));
+
+	fork_without_cosetup_check_returned_enolink("coaccept",
+	    coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)));
+
+	exit(0);
+}
+
+CHERIBSDTEST(colocation_fork_without_cosetup,
+    "Check that cocall() and coaccept() fail with ENOLINK in a child of "
+    "fork() that has not called cosetup() but inherited its parent's "
+    "cosetup() context",
+    .ct_xfail_reason =
+	"The switcher accesses memory at the parent's SCB address, which is "
+	"unmapped in the child, killing it with SIGSEGV")
+{
+	pid_t child;
+	int status;
+
+	if (cosetup(COSETUP_COCALL) != 0)
+		cheribsdtest_failure_err("cosetup");
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		cheribsdtest_failure_err("cosetup");
+
+	child = fork();
+	if (child == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (child == 0)
+		fork_without_cosetup_child();
+
+	if (waitpid(child, &status, 0) != child)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "child status 0x%x", status);
+
+	cheribsdtest_success();
+}
+
 /*
  * Without RFMEM, rfork(0) gives a colocated process its own copy of the
  * shared address space, or refuses to.  Either way, the process must still be
