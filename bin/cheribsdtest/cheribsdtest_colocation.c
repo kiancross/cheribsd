@@ -1083,8 +1083,7 @@ CHERIBSDTEST(colocation_captofd_wrong_type,
 
 CHERIBSDTEST(colocation_captofd_bad_fdp,
     "Check that captofd(2) with an fdp that cannot be written fails with "
-    "EFAULT and leaves no new descriptor open",
-    .ct_xfail_reason = "captofd(2) returns 0 even when it fails to write fdp")
+    "EFAULT and leaves no new descriptor open")
 {
 	void *cap;
 	int fd;

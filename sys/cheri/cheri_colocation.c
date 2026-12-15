@@ -1450,6 +1450,11 @@ sys_captofd(struct thread *td, struct captofd_args *uap)
 	}
 
 	error = copyout(&fd, uap->fdp, sizeof(fd));
+	if (error != 0) {
+		fdclose(td, fp, fd);
+		return (error);
+	}
+
 	return (0);
 }
 
