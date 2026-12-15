@@ -77,7 +77,9 @@ SWITCHER_ENTRY(switcher_coaccept)
 	 * before the saves below, because the next cocall restores the waiting
 	 * coaccept()'s context, and the saves would overwrite it.
 	 */
+SWITCHER_LABEL(switcher_coaccept_lock_start)
 	clc	caller, SCB_CALLER_SCB(callee)
+SWITCHER_LABEL(switcher_coaccept_lock_end)
 	cgettag	t1, caller
 	beqz	t1, .Lalready_waiting
 
@@ -184,6 +186,17 @@ SWITCHER_ENTRY(switcher_coaccept)
 .Linvalid_argument:
 .Lalready_waiting:
 	li	a0, EINVAL
+	SWITCHER_SET_ERROR_FLAG
+	j	.Lreturn
+
+SWITCHER_LABEL(switcher_coaccept_lock_onfault)
+	/*
+	 * The kernel resumes here when loading the lock faults because the
+	 * callee's SCB is not mapped, such as when this process inherited the
+	 * capability to it across fork().  The load is the switcher's first
+	 * access to the SCB, so the callee's registers are still its own.
+	 */
+	li	a0, ENOLINK
 	SWITCHER_SET_ERROR_FLAG
 	j	.Lreturn
 

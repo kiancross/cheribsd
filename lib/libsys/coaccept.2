@@ -150,6 +150,12 @@ A signal handler calls
 .Fn coaccept
 while its thread waits in
 .Fn coaccept .
+.It Bq Er ENOLINK
+The calling thread uses a context from
+.Xr cosetup 2
+that is not mapped in its process's address space, such as one inherited by
+a child of
+.Xr fork 2 .
 .El
 .Sh EXAMPLES
 Basic usage example:

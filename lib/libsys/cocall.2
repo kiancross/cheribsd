@@ -113,6 +113,12 @@ The callee has not called
 yet.
 .It Bq Er ENOLINK
 The callee is no longer available, usually because it exited.
+.It Bq Er ENOLINK
+The calling thread uses a context from
+.Xr cosetup 2
+that is not mapped in its process's address space, such as one inherited by
+a child of
+.Xr fork 2 .
 .It Bq Er ECONNRESET
 The callee's
 .Xr coaccept 2

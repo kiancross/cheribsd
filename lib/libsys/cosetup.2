@@ -56,6 +56,19 @@ or
 .Dv COSETUP_COACCEPT ,
 to be used with
 .Xr coaccept 2 .
+.Pp
+The context is in the address space of the calling thread's process.
+A child of
+.Xr fork 2
+has a new address space, which does not hold its parent's context, so
+.Xr cocall 2
+and
+.Xr coaccept 2
+in the child fail with
+.Er ENOLINK
+until it calls
+.Fn cosetup
+for a context of its own.
 .Sh RETURN VALUES
 .Rv -std cosetup
 .Sh ERRORS
