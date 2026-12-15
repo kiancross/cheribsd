@@ -1118,6 +1118,40 @@ CHERIBSDTEST(colocation_captofd_bad_fdp,
 	cheribsdtest_success();
 }
 
+CHERIBSDTEST(colocation_capfromfd_bad_capp,
+    "Check that capfromfd(2) with a capp that cannot be written fails with "
+    "EFAULT and keeps no reference that would hold the file open",
+    .ct_xfail_reason =
+	"capfromfd(2) keeps its reference to the file when it fails to "
+	"write capp")
+{
+	int fds[2];
+	char c;
+
+	if (pipe2(fds, O_NONBLOCK) != 0)
+		cheribsdtest_failure_err("pipe2");
+
+	if (capfromfd(NULL, fds[1]) != -1)
+		cheribsdtest_failure_errx("capfromfd(2) succeeded");
+
+	if (errno != EFAULT)
+		cheribsdtest_failure_errx("capfromfd(2) failed with errno %d, "
+		    "expected EFAULT", errno);
+
+	if (close(fds[1]) != 0)
+		cheribsdtest_failure_err("close");
+
+	/*
+	 * The write end stays open while any reference to it remains, so if
+	 * capfromfd(2) kept a reference, this read fails with EAGAIN instead
+	 * of returning end-of-file.
+	 */
+	if (read(fds[0], &c, 1) != 0)
+		cheribsdtest_failure_err("read did not return end-of-file");
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_PID_REPLY_SERVICE	"colocation_pid_reply"
 
 static void __dead2
