@@ -228,7 +228,8 @@ colocation_copyin_scb(const struct switchercb * __capability scbcap,
 
 /*
  * Return the home thread of the SCB that scbcap points to, or NULL if that
- * thread has exited.
+ * thread has exited.  If the caller holds switcher_lock, the thread cannot
+ * finish exiting until the caller releases the lock.
  */
 static struct thread *
 colocation_scb_home_td(const struct switchercb * __capability scbcap)
@@ -427,7 +428,16 @@ colocation_thread_exit(struct thread *td)
 	 */
 	colocation_sucap(&tdcap->scb_caller_scb, errno_cap(ENOLINK));
 
+	/*
+	 * Once td has exited, a new thread, perhaps in another process, can
+	 * reuse td's structure.  Clear scb_home_td under switcher_lock, so that
+	 * a reader holding the lock never acts on that new thread in place of
+	 * td.
+	 */
+	SWITCHER_LOCK();
 	colocation_sucap(&tdcap->scb_home_td, NULL);
+	SWITCHER_UNLOCK();
+
 	colocation_sucap(&tdcap->scb_guest_scb, tdcap);
 
 	td->td_scb = NULL;
@@ -602,11 +612,6 @@ colocation_vacate(struct thread *td,
 	 *
 	 * Holding hometd's thread lock stops anything from waking hometd
 	 * between this check and the end of the swap.
-	 *
-	 * The home thread can exit after hometd is read, and a new thread,
-	 * perhaps in another process, can then reuse its structure.  The new
-	 * thread cannot pass this check: to sleep in covacate(2) it must take
-	 * switcher_lock, which td has held since before the read.
 	 */
 	thread_lock(hometd);
 	vacant = TD_IS_SLEEPING(hometd) &&
