@@ -120,6 +120,10 @@ ASSYM(SCB_C26_OFF, offsetof(struct switchercb, scb_c26));
 ASSYM(SCB_C27_OFF, offsetof(struct switchercb, scb_c27));
 ASSYM(SCB_C28_OFF, offsetof(struct switchercb, scb_c28));
 ASSYM(SCB_TLS_OFF, offsetof(struct switchercb, scb_tls));
+ASSYM(SCB_RCSP_OFF, offsetof(struct switchercb, scb_rcsp));
+ASSYM(SCB_RCTPIDR_OFF, offsetof(struct switchercb, scb_rctpidr));
+ASSYM(SCB_DDC_OFF, offsetof(struct switchercb, scb_ddc));
+ASSYM(SCB_RDDC_OFF, offsetof(struct switchercb, scb_rddc));
 ASSYM(SCB_FPCR_OFF, offsetof(struct switchercb, scb_fpcr));
 ASSYM(SCB_FPSR_OFF, offsetof(struct switchercb, scb_fpsr));
 #endif

@@ -153,6 +153,16 @@ struct switchercb {
 	void * __capability			scb_tls;
 
 	/*
+	 * (o) Registers in which c18n keeps per-thread state: the Restricted
+	 * stack pointer (RCSP_EL0), TLS pointer (RCTPIDR_EL0), and DDC
+	 * (RDDC_EL0), and the Executive DDC.
+	 */
+	void * __capability			scb_rcsp;
+	void * __capability			scb_rctpidr;
+	void * __capability			scb_ddc;
+	void * __capability			scb_rddc;
+
+	/*
 	 * (o) Floating-point control and status registers (FPCR and FPSR).
 	 */
 	void * __capability			scb_fpcr;

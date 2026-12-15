@@ -545,8 +545,7 @@ captofd_same_file_callee(void)
 CHERIBSDTEST(colocation_captofd_same_file,
     "Check that captofd(2) in a callee returns a descriptor for the file its "
     "caller passed to capfromfd(2)",
-    .ct_child_func = captofd_same_file_callee,
-    .ct_xfail_reason = XFAIL_C18N_COCALL_FAULT)
+    .ct_child_func = captofd_same_file_callee)
 {
 	struct captofd_same_file_message msg;
 	void *target;
@@ -583,11 +582,6 @@ CHERIBSDTEST(colocation_captofd_same_file,
 
 	cheribsdtest_success();
 }
-
-/*
- * Excluded under c18n, where a bug causes a cocall to fault.
- */
-#ifndef CHERIBSD_C18N_TESTS
 
 static void
 burn_cpu(unsigned long iterations)
@@ -3669,8 +3663,6 @@ CHERIBSDTEST(colocation_one_callee_at_a_time,
 	    "two cocalls ran the callee at the same time");
 }
 
-#endif /* !CHERIBSD_C18N_TESTS */
-
 #if defined(__aarch64__)
 /*
  * Tests that the cocall switcher gives the caller and the callee each
@@ -3707,11 +3699,6 @@ check_same_capability(const char *name, void *want, void *got,
 	cheribsdtest_failure_errx("%s changed across %s: got %#p, want %#p",
 	    name, across, got, want);
 }
-
-/*
- * Excluded under c18n, where a bug causes a cocall to fault.
- */
-#ifndef CHERIBSD_C18N_TESTS
 
 #define	FP_MARKER_FIRST_REG	8	/* q8 */
 #define	FP_MARKER_COUNT		8	/* q8-q15 */
@@ -4244,8 +4231,6 @@ CHERIBSDTEST(colocation_fp_status_control_via_coaccept,
 	}
 }
 
-#endif /* !CHERIBSD_C18N_TESTS */
-
 static void *
 read_ctpidr_el0(void)
 {
@@ -4382,8 +4367,7 @@ colocation_ctpidr_el0_callee(void)
 
 CHERIBSDTEST(colocation_ctpidr_el0_via_cocall,
     "Check that a caller's CTPIDR_EL0 keeps its value across cocall()",
-    .ct_child_func = colocation_echo_callee,
-    .ct_xfail_reason = XFAIL_C18N_COCALL_FAULT)
+    .ct_child_func = colocation_echo_callee)
 {
 	check_register_across_cocall("CTPIDR_EL0", read_ctpidr_el0,
 	    check_same_capability);
@@ -4391,8 +4375,7 @@ CHERIBSDTEST(colocation_ctpidr_el0_via_cocall,
 
 CHERIBSDTEST(colocation_ctpidr_el0_via_coaccept,
     "Check that a callee's CTPIDR_EL0 keeps its value across coaccept()",
-    .ct_child_func = colocation_ctpidr_el0_callee,
-    .ct_xfail_reason = XFAIL_C18N_COCALL_FAULT)
+    .ct_child_func = colocation_ctpidr_el0_callee)
 {
 	check_register_across_coaccept("CTPIDR_EL0", check_same_capability);
 }
@@ -4424,8 +4407,7 @@ colocation_csp_callee(void)
 
 CHERIBSDTEST(colocation_csp_via_cocall,
     "Check that a caller's stack pointer keeps its value across cocall()",
-    .ct_child_func = colocation_echo_callee,
-    .ct_xfail_reason = XFAIL_C18N_COCALL_FAULT)
+    .ct_child_func = colocation_echo_callee)
 {
 	check_register_across_cocall("stack pointer", read_csp,
 	    check_same_capability);
@@ -4433,8 +4415,7 @@ CHERIBSDTEST(colocation_csp_via_cocall,
 
 CHERIBSDTEST(colocation_csp_via_coaccept,
     "Check that a callee's stack pointer keeps its value across coaccept()",
-    .ct_child_func = colocation_csp_callee,
-    .ct_xfail_reason = XFAIL_C18N_COCALL_FAULT)
+    .ct_child_func = colocation_csp_callee)
 {
 	check_register_across_coaccept("stack pointer", check_same_capability);
 }
@@ -4500,8 +4481,7 @@ colocation_stack_table_callee(void)
 
 CHERIBSDTEST(colocation_stack_table_via_cocall,
     "Check that a caller keeps its own c18n stack table across cocall()",
-    .ct_child_func = colocation_echo_callee,
-    .ct_xfail_reason = XFAIL_C18N_COCALL_FAULT)
+    .ct_child_func = colocation_echo_callee)
 {
 	check_register_across_cocall("library stack", read_library_csp,
 	    check_same_stack);
@@ -4509,16 +4489,10 @@ CHERIBSDTEST(colocation_stack_table_via_cocall,
 
 CHERIBSDTEST(colocation_stack_table_via_coaccept,
     "Check that a callee keeps its own c18n stack table across coaccept()",
-    .ct_child_func = colocation_stack_table_callee,
-    .ct_xfail_reason = XFAIL_C18N_COCALL_FAULT)
+    .ct_child_func = colocation_stack_table_callee)
 {
 	check_register_across_coaccept("library stack", check_same_stack);
 }
-
-/*
- * Excluded under c18n, where a bug causes a cocall to fault.
- */
-#ifndef CHERIBSD_C18N_TESTS
 
 /*
  * Tests that enter the switcher with no C code between loading the
@@ -4805,7 +4779,6 @@ CHERIBSDTEST(colocation_switcher_coaccept_direct,
 		cheribsdtest_success();
 	}
 }
-#endif /* !CHERIBSD_C18N_TESTS */
 #endif /* defined(__aarch64__) */
 #endif
 

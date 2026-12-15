@@ -470,16 +470,43 @@ colocation_thread_exit(struct thread *td)
 
 #ifdef __aarch64__
 /*
- * The trapframe swap leaves the guest's TLS pointer in CTPIDR_EL0.  Restore
- * the TLS pointer of the runner's own code, which the switcher saved in
- * runnerscb.  The context switch in covacate(2) then preserves the TLS
- * pointer in the runner's pcb until the runner's code is sent home.
+ * Copy the guest's CTPIDR_EL0 and Restricted registers from the CPU to
+ * hometd's pcb.  The pcb holds the values that hometd went to sleep with,
+ * which are those of the code it last ran: another process's, if hometd last
+ * hosted a guest, and otherwise the guest's own from before its code left
+ * (under c18n, its compartment stack pointer can have moved since).
  */
 static void
-colocation_restore_tls(const struct switchercb *runnerscb)
+colocation_send_sysregs_home(struct thread *hometd)
 {
+	struct pcb *homepcb;
 
-	WRITE_SPECIALREG_CAP(ctpidr_el0, runnerscb->scb_tls);
+	homepcb = hometd->td_pcb;
+	homepcb->pcb_tpidr_el0 = READ_SPECIALREG_CAP(ctpidr_el0);
+	homepcb->pcb_rcsp_el0 = READ_SPECIALREG_CAP(rcsp_el0);
+	homepcb->pcb_rctpidr_el0 = READ_SPECIALREG_CAP(rctpidr_el0);
+	homepcb->pcb_rddc_el0 = READ_SPECIALREG_CAP(rddc_el0);
+}
+
+/*
+ * Restore the TLS pointer and the Restricted registers of td's own code, which
+ * the switcher saved in td's SCB when that code last entered it.  td has just
+ * sent a guest home, so until the restore they hold the guest's values, and a
+ * signal handler that the kernel runs on td before td's own code returns could
+ * reach the guest's memory through them.  td's trapframe, DDC included, can
+ * still hold another process's values, as can its FP registers (which cannot
+ * hold a capability).
+ */
+static void
+colocation_restore_own_sysregs(struct thread *td)
+{
+	struct switchercb scb;
+
+	colocation_copyin_scb(td->td_scb, &scb);
+	WRITE_SPECIALREG_CAP(ctpidr_el0, scb.scb_tls);
+	WRITE_SPECIALREG_CAP(rcsp_el0, scb.scb_rcsp);
+	WRITE_SPECIALREG_CAP(rctpidr_el0, scb.scb_rctpidr);
+	WRITE_SPECIALREG_CAP(rddc_el0, scb.scb_rddc);
 }
 #endif
 
@@ -520,18 +547,18 @@ colocation_send_fpstate_home(struct thread *runnertd, struct thread *hometd)
 #endif
 
 /*
- * Send home the user state stored outside the trapframe: the guest's FP state
- * to hometd, and the TLS pointer (CTPIDR_EL0) of runnertd's own code back to
- * runnertd.  hometd's pcb already holds the guest's TLS pointer.
+ * Send the guest's user state that is stored outside the trapframe to hometd:
+ * its FP state and, on arm64, CTPIDR_EL0 and the Restricted registers.
+ * runnertd's own code needs nothing back, as that code returns to runnertd only
+ * through a later vacate, which brings its state with it.
  */
 static void
-colocation_send_pcb_state_home(struct thread *runnertd, struct thread *hometd,
-    const struct switchercb *runnerscb)
+colocation_send_pcb_state_home(struct thread *runnertd, struct thread *hometd)
 {
 
 	/* RISC-V keeps its TLS pointer, tp, in the trapframe. */
 #ifdef __aarch64__
-	colocation_restore_tls(runnerscb);
+	colocation_send_sysregs_home(hometd);
 #endif
 
 	/* XXX: RISC-V leaves the guest's FP registers behind. */
@@ -542,20 +569,19 @@ colocation_send_pcb_state_home(struct thread *runnertd, struct thread *hometd,
 
 /*
  * Send the code of td's guest home, so that the syscall the guest is making
- * runs on its home thread.  guestcap points to the guest's SCB, and scb is a
- * copy of td's SCB.  The home thread waits in covacate(2) for the guest's code,
- * so swap the two threads' trapframes.  After the swap, the home thread's
- * trapframe holds the guest's syscall, and td's trapframe holds the home
- * thread's call to covacate(2).  The home thread then wakes and runs the
- * syscall, and td enters covacate(2) to wait for its own process's code.  The
- * guest's syscall can be covacate(2) itself, which the switcher issues when the
- * guest makes its first coaccept().
+ * runs on its home thread.  guestcap points to the guest's SCB.  The home
+ * thread waits in covacate(2) for the guest's code, so swap the two threads'
+ * trapframes.  After the swap, the home thread's trapframe holds the guest's
+ * syscall, and td's trapframe holds the home thread's call to covacate(2).  The
+ * home thread then wakes and runs the syscall, and td enters covacate(2) to
+ * wait for its own process's code.  The guest's syscall can be covacate(2)
+ * itself, which the switcher issues when the guest makes its first coaccept().
  *
  * Return false, without swapping, if the home thread has exited (td's process
  * is then killed) or is not asleep in covacate(2).
  */
 static bool
-colocation_send_guest_home(struct thread *td, const struct switchercb *scb,
+colocation_send_guest_home(struct thread *td,
     struct switchercb * __capability guestcap)
 {
 	struct switchercb * __capability tdcap;
@@ -577,9 +603,9 @@ colocation_send_guest_home(struct thread *td, const struct switchercb *scb,
 		return (false);
 	}
 
-	KASSERT(td == (__cheri_fromcap struct thread *)scb->scb_home_td,
+	KASSERT(td == colocation_scb_home_td(td->td_scb),
 	    ("%s: td %p != scb_home_td %p\n", __func__, td,
-	    (__cheri_fromcap struct thread *)scb->scb_home_td));
+	    colocation_scb_home_td(td->td_scb)));
 
 	COLOCATION_DEBUG("vacating td %p, pid %d (%s), switchercb %lp, "
 	    "to td %p, pid %d (%s), switchercb %lp",
@@ -597,10 +623,11 @@ colocation_send_guest_home(struct thread *td, const struct switchercb *scb,
 	 *  - hometd's trapframe must not be in use.  A running hometd can
 	 *    change its trapframe, so the copy taken here could then be stale.
 	 *
-	 *  - On arm64, hometd's FP state must be saved in its pcb, where
-	 *    colocation_send_fpstate_home() overwrites it.  Until hometd
-	 *    switches out (indicated by TD_IS_SLEEPING), that state can still
-	 *    be in the FP registers.
+	 *  - On arm64, hometd's FP state and its CTPIDR_EL0 and Restricted
+	 *    registers must be saved in its pcb, where
+	 *    colocation_send_pcb_state_home() overwrites them.  Until hometd
+	 *    switches out (indicated by TD_IS_SLEEPING), they can still be in
+	 *    the CPU's registers.
 	 *
 	 *  - The wakeup below must reach hometd.  If hometd had entered
 	 *    covacate(2) but were not yet asleep, the wakeup would come before
@@ -628,7 +655,7 @@ colocation_send_guest_home(struct thread *td, const struct switchercb *scb,
 		return (false);
 	}
 
-	colocation_send_pcb_state_home(td, hometd, scb);
+	colocation_send_pcb_state_home(td, hometd);
 
 	memcpy(&hometrapframe, hometd->td_frame, sizeof(struct trapframe));
 	memcpy(hometd->td_frame, td->td_frame, sizeof(struct trapframe));
@@ -691,7 +718,6 @@ colocation_send_guest_home(struct thread *td, const struct switchercb *scb,
 static bool
 colocation_vacate(struct thread *td)
 {
-	struct switchercb scb;
 	struct switchercb * __capability guestcap;
 
 	if (!colocation_fetch_guest_cap(td, &guestcap))
@@ -702,8 +728,14 @@ colocation_vacate(struct thread *td)
 		return (true);
 	}
 
-	colocation_copyin_scb(td->td_scb, &scb);
-	return (colocation_send_guest_home(td, &scb, guestcap));
+	if (!colocation_send_guest_home(td, guestcap))
+		return (false);
+
+	/* RISC-V keeps its TLS pointer, tp, in the trapframe. */
+#ifdef __aarch64__
+	colocation_restore_own_sysregs(td);
+#endif
+	return (true);
 }
 
 /*
@@ -1606,6 +1638,10 @@ db_print_scb(struct thread *td, struct switchercb *scbp)
 	db_print_cap(td, "    scb_c27:              ", scbp->scb_c27);
 	db_print_cap(td, "    scb_c28:              ", scbp->scb_c28);
 	db_print_cap(td, "    scb_tls:              ", scbp->scb_tls);
+	db_print_cap(td, "    scb_rcsp:             ", scbp->scb_rcsp);
+	db_print_cap(td, "    scb_rctpidr:          ", scbp->scb_rctpidr);
+	db_print_cap(td, "    scb_ddc:              ", scbp->scb_ddc);
+	db_print_cap(td, "    scb_rddc:             ", scbp->scb_rddc);
 #endif
 }
 
