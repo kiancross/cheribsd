@@ -1081,6 +1081,44 @@ CHERIBSDTEST(colocation_captofd_wrong_type,
 	cheribsdtest_success();
 }
 
+CHERIBSDTEST(colocation_captofd_bad_fdp,
+    "Check that captofd(2) with an fdp that cannot be written fails with "
+    "EFAULT and leaves no new descriptor open",
+    .ct_xfail_reason = "captofd(2) returns 0 even when it fails to write fdp")
+{
+	void *cap;
+	int fd;
+	int free_fd;
+
+	fd = open("/dev/null", O_RDONLY);
+	if (fd == -1)
+		cheribsdtest_failure_err("open");
+
+	if (capfromfd(&cap, fd) != 0)
+		cheribsdtest_failure_err("capfromfd");
+
+	/* captofd(2), like dup(2), allocates the lowest free descriptor. */
+	free_fd = dup(fd);
+	if (free_fd == -1)
+		cheribsdtest_failure_err("dup");
+
+	if (close(free_fd) != 0)
+		cheribsdtest_failure_err("close");
+
+	if (captofd(cap, NULL) != -1)
+		cheribsdtest_failure_errx("captofd(2) succeeded");
+
+	if (errno != EFAULT)
+		cheribsdtest_failure_errx("captofd(2) failed with errno %d, "
+		    "expected EFAULT", errno);
+
+	if (fcntl(free_fd, F_GETFD) != -1)
+		cheribsdtest_failure_errx("captofd(2) left descriptor %d open",
+		    free_fd);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_PID_REPLY_SERVICE	"colocation_pid_reply"
 
 static void __dead2
