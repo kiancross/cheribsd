@@ -69,6 +69,10 @@
 #define	SCB_C27(X)		[X, #SCB_C27_OFF]
 #define	SCB_C28(X)		[X, #SCB_C28_OFF]
 #define	SCB_TLS(X)		[X, #SCB_TLS_OFF]
+#define	SCB_RCSP(X)		[X, #SCB_RCSP_OFF]
+#define	SCB_RCTPIDR(X)		[X, #SCB_RCTPIDR_OFF]
+#define	SCB_DDC(X)		[X, #SCB_DDC_OFF]
+#define	SCB_RDDC(X)		[X, #SCB_RDDC_OFF]
 #define	SCB_FPCR(X)		[X, #SCB_FPCR_OFF]
 #define	SCB_FPSR(X)		[X, #SCB_FPSR_OFF]
 
@@ -93,7 +97,8 @@
 
 /*
  * Save the context in the SCB at scb: csp, cra, q8-q15, FPCR, FPSR,
- * c19-c28, and the TLS pointer.
+ * c19-c28, the TLS pointer, and the registers in which c18n keeps
+ * per-thread state.
  *
  * If start_label and end_label are given, define them as global labels around
  * the first store, the save's first access to the SCB, so that it can have a
@@ -137,11 +142,29 @@ SWITCHER_LABEL(\end_label)
 
 	mrs	c10, CTPIDR_EL0
 	str	c10, SCB_TLS(\scb)
+
+	/*
+	 * Under c18n's purecap ABI, compartment code runs in Restricted mode,
+	 * on its own stack pointer and TLS pointer (RCSP_EL0 and RCTPIDR_EL0),
+	 * and rtld keeps its trusted stack in DDC.  Under the benchmark ABI,
+	 * rtld keeps its trusted stack in RDDC_EL0 and its stack table in
+	 * RCTPIDR_EL0.  The switcher runs in Executive mode, where DDC is
+	 * DDC_EL0.
+	 */
+	mrs	c10, RCSP_EL0
+	str	c10, SCB_RCSP(\scb)
+	mrs	c10, RCTPIDR_EL0
+	str	c10, SCB_RCTPIDR(\scb)
+	mrs	c10, DDC
+	str	c10, SCB_DDC(\scb)
+	mrs	c10, RDDC_EL0
+	str	c10, SCB_RDDC(\scb)
 	.endm
 
 /*
  * Restore the context that the switcher saved in the SCB at scb: csp, cra,
- * q8-q15, FPCR, FPSR, c19-c28, and the TLS pointer.
+ * q8-q15, FPCR, FPSR, c19-c28, the TLS pointer, and the registers in which
+ * c18n keeps per-thread state.
  */
 	.macro	SWITCHER_RESTORE scb
 	ldr	c10, SCB_CSP(\scb)
@@ -175,6 +198,15 @@ SWITCHER_LABEL(\end_label)
 
 	ldr	c10, SCB_TLS(\scb)
 	msr	CTPIDR_EL0, c10
+
+	ldr	c10, SCB_RCSP(\scb)
+	msr	RCSP_EL0, c10
+	ldr	c10, SCB_RCTPIDR(\scb)
+	msr	RCTPIDR_EL0, c10
+	ldr	c10, SCB_DDC(\scb)
+	msr	DDC, c10
+	ldr	c10, SCB_RDDC(\scb)
+	msr	RDDC_EL0, c10
 	.endm
 
 /*
@@ -225,9 +257,10 @@ SWITCHER_LABEL(\end_label)
 	.endm
 
 /*
- * Zero every register that could leak another process's values, and return.
- * Leave x0, which holds the return value, and x10, x19-x28, x30, and csp,
- * which have already been set to the values of the code we return to.
+ * Zero every register that could leak another process's values, or rtld's
+ * values to compartment code, and return.  Leave x0, which holds the return
+ * value, and x19-x28, x30, and csp, which have already been set to the values
+ * of the code we return to.
  */
 	.macro	SWITCHER_RETURN
 	mov	x1, 0
@@ -239,6 +272,7 @@ SWITCHER_LABEL(\end_label)
 	mov	x7, 0
 	mov	x8, 0
 	mov	x9, 0
+	mov	x10, 0
 	mov	x11, 0
 	mov	x12, 0
 	mov	x13, 0
@@ -249,7 +283,13 @@ SWITCHER_LABEL(\end_label)
 	mov	x18, 0
 	mov	x29, 0
 
-	rets	c30
+	/*
+	 * Under c18n's purecap ABI, the return address is in compartment
+	 * code, which lacks the Executive permission.  retr enters
+	 * Restricted mode for such an address and stays in Executive mode
+	 * for any other; ret and rets would clear the address's tag.
+	 */
+	retr	c30
 	.endm
 #endif /* LOCORE */
 
