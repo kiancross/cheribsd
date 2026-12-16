@@ -29,7 +29,7 @@
 .\"
 .\" $FreeBSD$
 .\"
-.Dd May 25, 2022
+.Dd December 16, 2026
 .Dt CS 1
 .Os
 .Sh NAME
@@ -37,7 +37,6 @@
 .Nd Capsicum service
 .Sh SYNOPSIS
 .Nm
-.Op Fl k
 .Op Fl q
 .Op Fl v
 .Ar command Op Ar args ...
@@ -65,11 +64,6 @@ in its constructor, making the process enter capability mode.
 .Pp
 The following options are available:
 .Bl -tag -width ".Fl r Ar path"
-.It Fl k
-Use
-.Xr coaccept_slow 2
-instead of
-.Xr coaccept 2 .
 .It Fl q
 Be quiet; do not print out the file paths it denied access to.
 .It Fl r Ar path

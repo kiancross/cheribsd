@@ -29,7 +29,7 @@
 .\"
 .\" $FreeBSD$
 .\"
-.Dd November 20, 2020
+.Dd December 16, 2026
 .Dt COPING 1
 .Os
 .Sh NAME
@@ -39,18 +39,15 @@
 .Nm
 .Fl a
 .Op Fl c Ar count
-.Op Fl k
 .Op Fl s Ar time
 .Op Fl v
 .Nm
 .Fl i Ar index
 .Op Fl c Ar count
-.Op Fl k
 .Op Fl s Ar time
 .Op Fl v
 .Nm
 .Op Fl c Ar count
-.Op Fl k
 .Op Fl s Ar time
 .Op Fl v
 .Ar target-name
@@ -74,12 +71,6 @@ iterations.
 Ping service found at offset
 .Ar index
 in the capability vector inherited from the parent process.
-.It Fl k
-Use
-.Xr cocall_slow 2
-instead of trying
-.Xr cocall 2
-first.
 .It Fl s Ar time
 Number of seconds to pause between iterations; can be zero.
 .It Fl v

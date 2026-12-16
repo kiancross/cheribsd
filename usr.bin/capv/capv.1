@@ -29,7 +29,7 @@
 .\"
 .\" $FreeBSD$
 .\"
-.Dd February 24, 2022
+.Dd December 16, 2026
 .Dt CAPV 1
 .Os
 .Sh NAME
@@ -38,11 +38,9 @@
 .Sh SYNOPSIS
 .Nm
 .Op Fl c
-.Op Fl k
 .Op Fl n
 .Op Fl v
 .Nm
-.Op Fl k
 .Fl i Ar entry
 .Op Fl i Ar entry Ar ...
 .Ar command Op Ar args ...
@@ -61,12 +59,6 @@ Print raw capabilities.
 .It Fl i Ar index
 Allow capability vector entry at offset
 .Ar index .
-.It Fl k
-Use
-.Xr cocall_slow 2
-instead of trying
-.Xr cocall 2
-first.
 .It Fl n
 Do not interrogate.
 .It Fl v

@@ -48,7 +48,7 @@ __FBSDID("$FreeBSD$");
 #include <time.h>
 #include <unistd.h>
 
-static bool aflag = false, kflag = false, vflag = false;
+static bool aflag = false, vflag = false;
 
 /*
  * kern/13326, by kbyanc@
@@ -63,9 +63,9 @@ static void
 usage(void)
 {
 
-	fprintf(stderr, "usage: coping [-c count] [-s time] [-kv] -a\n");
-	fprintf(stderr, "usage: coping [-c count] [-s time] [-kv] -i index\n");
-	fprintf(stderr, "usage: coping [-c count] [-s time] [-kv] service-name ...\n");
+	fprintf(stderr, "usage: coping [-c count] [-s time] [-v] -a\n");
+	fprintf(stderr, "usage: coping [-c count] [-s time] [-v] -i index\n");
+	fprintf(stderr, "usage: coping [-c count] [-s time] [-v] service-name ...\n");
 	exit(0);
 }
 
@@ -113,10 +113,7 @@ ping(void * __capability target, const char *target_name, int count)
 	}
 
 	for (i = 0; i < count; i++) {
-		if (kflag)
-			received = cocall_slow(target, &out, out.len, &in, sizeof(in));
-		else
-			received = cocall(target, &out, out.len, &in, sizeof(in));
+		received = cocall(target, &out, out.len, &in, sizeof(in));
 		if (received < 0) {
 			warn("cocall");
 			return;
@@ -166,7 +163,7 @@ main(int argc, char **argv)
 	float dt = 1.0;
 	int capc, c, count = 1, ch, error, i, index = -1;
 
-	while ((ch = getopt(argc, argv, "ac:i:ks:v")) != -1) {
+	while ((ch = getopt(argc, argv, "ac:i:s:v")) != -1) {
 		switch (ch) {
 		case 'a':
 			aflag = true;
@@ -182,9 +179,6 @@ main(int argc, char **argv)
 				errx(1, "argument to -i must be a number");
 			if (index < 0)
 				usage();
-			break;
-		case 'k':
-			kflag = true;
 			break;
 		case 's':
 			dt = strtof(optarg, &tmp);

@@ -52,14 +52,14 @@ __FBSDID("$FreeBSD$");
 #include <time.h>
 #include <unistd.h>
 
-static bool Cflag = false, kflag = false, vflag = false;
+static bool Cflag = false, vflag = false;
 static const char *authorise_cmd = NULL;
 
 static void
 usage(void)
 {
 
-	fprintf(stderr, "usage: clearances [-1OXCkv] -i entry command [args ...]\n");
+	fprintf(stderr, "usage: clearances [-1OXCv] -i entry command [args ...]\n");
 	exit(0);
 }
 
@@ -90,9 +90,9 @@ answerback(capv_answerback_t *out, void * __capability target)
 	out->len = sizeof(*out);
 	out->op = 0;
 	snprintf(out->answerback, sizeof(out->answerback),
-	    "%s%sclearances(1), pid %d, wrapping %#lp%s%s",
+	    "%s%sclearances(1), pid %d, wrapping %#lp%s",
 	    tmp, tmp[0] != '\0' ? " -- via " : "", getpid(), target,
-	    kflag ? " (slow)" : "", mode ? "" : " (capsicum disabled)");
+	    mode ? "" : " (capsicum disabled)");
 }
 
 static int
@@ -200,7 +200,7 @@ main(int argc, char **argv)
 	int capc, ch, error;
 	int (*authorise)(void * __capability cookie) = NULL;
 
-	while ((ch = getopt(argc, argv, "1E:GOXCi:kv")) != -1) {
+	while ((ch = getopt(argc, argv, "1E:GOXCi:v")) != -1) {
 		switch (ch) {
 		case '1':
 			if (authorise != NULL)
@@ -250,9 +250,6 @@ main(int argc, char **argv)
 				errx(1, "argument to -i must be a number");
 			if (chosen < 0)
 				usage();
-			break;
-		case 'k':
-			kflag = true;
 			break;
 		case 'v':
 			vflag = true;
@@ -334,12 +331,9 @@ main(int argc, char **argv)
 		/*
 		 * Receive cocalls from the child process.
 		 */
-		if (kflag)
-			received = coaccept_slow(&cookie, out, received, in, sizeof(inbuf));
-		else
-			received = coaccept(&cookie, out, received, in, sizeof(inbuf));
+		received = coaccept(&cookie, out, received, in, sizeof(inbuf));
 		if (received < 0) {
-			warn("%s", kflag ? "coaccept_slow" : "coaccept");
+			warn("coaccept");
 			/*
 			 * Don't really have a cocall to respond to; just go around.
 			 */
@@ -368,12 +362,9 @@ main(int argc, char **argv)
 			/*
 			 * Forward the call.  Note the reversed directions.
 			 */
-			if (kflag)
-				received = cocall_slow(target, in, received, out, sizeof(outbuf));
-			else
-				received = cocall(target, in, received, out, sizeof(outbuf));
+			received = cocall(target, in, received, out, sizeof(outbuf));
 			if (received < 0) {
-				warn("%s", kflag ? "cocall_slow" : "cocall");
+				warn("cocall");
 				out->len = received = 0;
 				// XXX we should send back error response
 			}
@@ -385,8 +376,8 @@ main(int argc, char **argv)
 				answerback(&outbuf.answerback, target);
 				received = out->len;
 				if (vflag) {
-					printf("%s: returning answerback to pid %d <- pid %d%s\n",
-					    getprogname(), pid, getpid(), kflag ? " (slow)" : "");
+					printf("%s: returning answerback to pid %d <- pid %d\n",
+					    getprogname(), pid, getpid());
 				}
 			}
 
@@ -410,8 +401,8 @@ main(int argc, char **argv)
 			answerback(&outbuf.answerback, target);
 			received = out->len;
 			if (vflag) {
-				printf("%s: returning answerback to pid %d <- pid %d%s\n",
-				    getprogname(), pid, getpid(), kflag ? " (slow)" : "");
+				printf("%s: returning answerback to pid %d <- pid %d\n",
+				    getprogname(), pid, getpid());
 			}
 		} else {
 			out->len = received = sizeof(*out);

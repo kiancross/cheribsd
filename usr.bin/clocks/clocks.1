@@ -29,7 +29,7 @@
 .\"
 .\" $FreeBSD$
 .\"
-.Dd May 25, 2022
+.Dd December 16, 2026
 .Dt CLOCKS 1
 .Os
 .Sh NAME
@@ -38,7 +38,6 @@
 .Sh SYNOPSIS
 .Nm
 .Op Fl C
-.Op Fl k
 .Op Fl v
 .Ar command Op Ar args ...
 .Sh DESCRIPTION
@@ -70,11 +69,6 @@ Do not call
 thus do not enter
 .Xr capsicum 4
 capability mode.
-.It Fl k
-Use
-.Xr coaccept_slow 2
-instead of
-.Xr coaccept 2 .
 .It Fl v
 Be verbose.
 .El

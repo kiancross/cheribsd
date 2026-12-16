@@ -47,7 +47,7 @@ static void
 usage(void)
 {
 
-	fprintf(stderr, "usage: copong [-s time] [-kxv] service-name [target-name ...]\n");
+	fprintf(stderr, "usage: copong [-s time] [-xv] service-name [target-name ...]\n");
 	exit(0);
 }
 
@@ -62,14 +62,11 @@ main(int argc, char **argv)
 	ssize_t received, outlen;
 	pid_t pid;
 	float dt = 0.0;
-	bool kflag = false, vflag = false, xflag = false;
+	bool vflag = false, xflag = false;
 	int c, ch, error;
 
-	while ((ch = getopt(argc, argv, "ks:xv")) != -1) {
+	while ((ch = getopt(argc, argv, "s:xv")) != -1) {
 		switch (ch) {
-		case 'k':
-			kflag = true;
-			break;
 		case 's':
 			dt = strtof(optarg, &tmp);
 			if (*tmp != '\0')
@@ -146,12 +143,9 @@ main(int argc, char **argv)
 	received = 0; /* Nothing to send back at this point. */
 
 	for (;;) {
-		if (kflag)
-			received = coaccept_slow(&cookie, inout, received, inout, sizeof(inout));
-		else
-			received = coaccept(&cookie, inout, received, inout, sizeof(inout));
+		received = coaccept(&cookie, inout, received, inout, sizeof(inout));
 		if (received < 0) {
-			warn("%s", kflag ? "coaccept_slow" : "coaccept");
+			warn("coaccept");
 			received = 0;
 			continue;
 		}
@@ -172,10 +166,7 @@ main(int argc, char **argv)
 			if (vflag)
 				fprintf(stderr, "%s: %s: cocalling \"%s\"...\n",
 				    getprogname(), registered, argv[c]);
-			if (kflag)
-				received = cocall_slow(lookedup[c], inout, outlen, inout, sizeof(inout));
-			else
-				received = cocall(lookedup[c], inout, outlen, inout, sizeof(inout));
+			received = cocall(lookedup[c], inout, outlen, inout, sizeof(inout));
 			if (received < 0)
 				warn("cocall");
 			if (vflag)

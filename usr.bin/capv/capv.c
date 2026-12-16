@@ -51,13 +51,13 @@ usage(void)
 {
 
 	fprintf(stderr,
-	    "usage: capv [-ckn]\n"
-	    "       capv [-k] -i entry [-i entry ...] command [args ...]\n");
+	    "usage: capv [-cn]\n"
+	    "       capv -i entry [-i entry ...] command [args ...]\n");
 	exit(0);
 }
 
 static int
-interrogate(void * __capability target, char **bufp, bool kflag, bool vflag)
+interrogate(void * __capability target, char **bufp, bool vflag)
 {
 	capv_answerback_t in;
 	capv_t out;
@@ -73,10 +73,7 @@ interrogate(void * __capability target, char **bufp, bool kflag, bool vflag)
 	 * XXX: We should register a SIGSEGV handler, and longjmp(3) from it
 	 *      to recover from 'target' being an invalid capability.
 	 */
-	if (kflag)
-		received = cocall_slow(target, &out, out.len, &in, sizeof(in));
-	else
-		received = cocall(target, &out, out.len, &in, sizeof(in));
+	received = cocall(target, &out, out.len, &in, sizeof(in));
 	if (received < 0)
 		return (errno);
 
@@ -130,7 +127,7 @@ main(int argc, char **argv)
 	char *tmpstr;
 	char *tmp;
 	int capc, ch, entry, error, i;
-	bool cflag = false, iflag = false, kflag = false, nflag = false, vflag = false;
+	bool cflag = false, iflag = false, nflag = false, vflag = false;
 
 	capvfetch(&capc, &capv);
 	if (capc <= 0)
@@ -141,7 +138,7 @@ main(int argc, char **argv)
 		err(1, "calloc");
 	memset(new_capv, 0, capc * sizeof(new_capv));
 
-	while ((ch = getopt(argc, argv, "ci:knv")) != -1) {
+	while ((ch = getopt(argc, argv, "ci:nv")) != -1) {
 		switch (ch) {
 		case 'c':
 			cflag = true;
@@ -158,9 +155,6 @@ main(int argc, char **argv)
 				break;
 			}
 			new_capv[entry] = capv[entry];
-			break;
-		case 'k':
-			kflag = true;
 			break;
 		case 'n':
 			nflag = true;
@@ -208,7 +202,7 @@ main(int argc, char **argv)
 		if (cflag)
 			printf(":\t%#lp", capv[i]);
 		if (!nflag) {
-			error = interrogate(capv[i], &tmpstr, kflag, vflag);
+			error = interrogate(capv[i], &tmpstr, vflag);
 			if (error != 0) {
 				printf(":\t%s", strerror(error));
 			} else {

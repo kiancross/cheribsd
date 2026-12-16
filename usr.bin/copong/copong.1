@@ -29,7 +29,7 @@
 .\"
 .\" $FreeBSD$
 .\"
-.Dd December 1, 2020
+.Dd December 16, 2026
 .Dt COPONG 1
 .Os
 .Sh NAME
@@ -37,7 +37,6 @@
 .Nd colocated ping responder
 .Sh SYNOPSIS
 .Nm
-.Op Fl k
 .Op Fl s Ar time
 .Op Fl v
 .Op Fl x
@@ -57,11 +56,6 @@ before returning.
 .Pp
 The following options are available:
 .Bl -tag -width ".Fl v"
-.It Fl k
-Use
-.Xr coaccept_slow 2
-instead of
-.Xr coaccept 2 .
 .It Fl s Ar time
 Number of seconds to pause before calling
 .Xr coaccept 2 .

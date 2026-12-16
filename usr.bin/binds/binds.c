@@ -57,14 +57,14 @@ __FBSDID("$FreeBSD$");
 #include <string.h>
 #include <unistd.h>
 
-static bool Cflag = false, kflag = false, vflag = false;
+static bool Cflag = false, vflag = false;
 static int allowed_port = -1;
 
 static void
 usage(void)
 {
 
-	fprintf(stderr, "usage: binds [-Ckv] [-p port] command [args ...]\n");
+	fprintf(stderr, "usage: binds [-Cv] [-p port] command [args ...]\n");
 	exit(0);
 }
 
@@ -89,9 +89,8 @@ answerback(capv_answerback_t *out)
 	out->len = sizeof(*out);
 	out->op = 0;
 	snprintf(out->answerback, sizeof(out->answerback),
-	    "binds(1), pid %d, allowed port %d%s%s",
-	    getpid(), allowed_port, kflag ? " (slow)" : "",
-	    mode ? "" : " (capsicum disabled)");
+	    "binds(1), pid %d, allowed port %d%s",
+	    getpid(), allowed_port, mode ? "" : " (capsicum disabled)");
 }
 
 static void
@@ -180,13 +179,10 @@ main(int argc, char **argv)
 	pid_t pid;
 	int capc, ch, error, fd;
 
-	while ((ch = getopt(argc, argv, "Ckp:v")) != -1) {
+	while ((ch = getopt(argc, argv, "Cp:v")) != -1) {
 		switch (ch) {
 		case 'C':
 			Cflag = true;
-			break;
-		case 'k':
-			kflag = true;
 			break;
 		case 'p':
 			allowed_port = strtol(optarg, &tmp, 10);
@@ -293,12 +289,9 @@ main(int argc, char **argv)
 		/*
 		 * Send back a response, if any, and wait for the next call.
 		 */
-		if (kflag)
-			received = coaccept_slow(&cookie, out, out->len, &in, sizeof(in));
-		else
-			received = coaccept(&cookie, out, out->len, &in, sizeof(in));
+		received = coaccept(&cookie, out, out->len, &in, sizeof(in));
 		if (received < 0) {
-			warn("%s", kflag ? "coaccept_slow" : "coaccept");
+			warn("coaccept");
 			memset(out, 0, sizeof(*out));
 			continue;
 		}
@@ -310,8 +303,8 @@ main(int argc, char **argv)
 			error = cocachedpid(&pid, cookie);
 			if (error != 0)
 				warn("cogetpid");
-			printf("%s: op %d, len %zd from pid %d -> pid %d%s\n",
-			    getprogname(), in.op, in.len, pid, getpid(), kflag ? " (slow)" : "");
+			printf("%s: op %d, len %zd from pid %d -> pid %d\n",
+			    getprogname(), in.op, in.len, pid, getpid());
 		}
 
 		/*
@@ -403,8 +396,8 @@ respond:
 		 * Send the response back and loop.
 		 */
 		if (vflag) {
-			printf("%s: returning to pid %d <- pid %d: op %d, len %zd, error %d, errno %d%s\n",
-			    getprogname(), pid, getpid(), out->op, out->len, out->error, out->errno_, kflag ? " (slow)" : "");
+			printf("%s: returning to pid %d <- pid %d: op %d, len %zd, error %d, errno %d\n",
+			    getprogname(), pid, getpid(), out->op, out->len, out->error, out->errno_);
 		}
 	}
 }

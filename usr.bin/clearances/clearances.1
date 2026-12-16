@@ -29,7 +29,7 @@
 .\"
 .\" $FreeBSD$
 .\"
-.Dd October 30, 2026
+.Dd December 16, 2026
 .Dt CLEARANCES 1
 .Os
 .Sh NAME
@@ -39,7 +39,6 @@
 .Nm
 .Fl 1 | O | X
 .Op Fl C
-.Op Fl k
 .Op Fl v
 .Fl i Ar index
 .Ar command Op Ar args ...
@@ -119,11 +118,6 @@ from the keyboard.
 Interpose the service found at offset
 .Ar index
 in the capability vector inherited from the parent process.
-.It Fl k
-Use
-.Xr coaccept_slow 2
-instead of
-.Xr coaccept 2 .
 .It Fl v
 Be verbose.
 .Sh EXIT STATUS

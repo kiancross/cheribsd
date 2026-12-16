@@ -49,14 +49,14 @@ __FBSDID("$FreeBSD$");
 #include <string.h>
 #include <unistd.h>
 
-static bool Cflag = false, kflag = false, vflag = false;
+static bool Cflag = false, vflag = false;
 
 static void
 usage(void)
 {
 
-	fprintf(stderr, "usage: coregister [-Ckv] -i entry -f path\n"
-			"       coregister [-Ckv] -i entry -n new-name\n");
+	fprintf(stderr, "usage: coregister [-Cv] -i entry -f path\n"
+			"       coregister [-Cv] -i entry -n new-name\n");
 	exit(0);
 }
 
@@ -87,8 +87,8 @@ answerback(capv_answerback_t *out, void * __capability target, const char *regis
 	out->len = sizeof(*out);
 	out->op = 0;
 	snprintf(out->answerback, sizeof(out->answerback),
-	    "%s -- via coregister(1), pid %d, sharing %#lp as %s%s%s",
-	    tmp, getpid(), target, registered, kflag ? " (slow)" : "",
+	    "%s -- via coregister(1), pid %d, sharing %#lp as %s%s",
+	    tmp, getpid(), target, registered,
 	    mode ? "" : " (capsicum disabled)");
 }
 
@@ -140,12 +140,9 @@ coaccept_loop(char *registered, void * __capability target)
 		/*
 		 * Receive cocalls from the child process.
 		 */
-		if (kflag)
-			received = coaccept_slow(&cookie, out, received, in, sizeof(inbuf));
-		else
-			received = coaccept(&cookie, out, received, in, sizeof(inbuf));
+		received = coaccept(&cookie, out, received, in, sizeof(inbuf));
 		if (received < 0) {
-			warn("%s", kflag ? "coaccept_slow" : "coaccept");
+			warn("coaccept");
 			/*
 			 * Don't really have a cocall to respond to; just go around.
 			 */
@@ -161,8 +158,8 @@ coaccept_loop(char *registered, void * __capability target)
 			error = cocachedpid(&pid, cookie);
 			if (error != 0)
 				warn("cogetpid");
-			printf("%s: cocall op %d, len %zd, received %zd, from pid %d -> pid %d%s\n",
-			    getprogname(), in->op, in->len, received, pid, getpid(), kflag ? " (slow)" : "");
+			printf("%s: cocall op %d, len %zd, received %zd, from pid %d -> pid %d\n",
+			    getprogname(), in->op, in->len, received, pid, getpid());
 		}
 
 		/*
@@ -184,12 +181,9 @@ coaccept_loop(char *registered, void * __capability target)
 		/*
 		 * Forward the call.  Note the reversed directions.
 		 */
-		if (kflag)
-			received = cocall_slow(target, in, received, out, sizeof(outbuf));
-		else
-			received = cocall(target, in, received, out, sizeof(outbuf));
+		received = cocall(target, in, received, out, sizeof(outbuf));
 		if (received < 0) {
-			warn("%s", kflag ? "cocall_slow" : "cocall");
+			warn("cocall");
 			out->len = received = 0;
 			// XXX we should send back error response
 		}
@@ -201,8 +195,8 @@ coaccept_loop(char *registered, void * __capability target)
 			answerback(&outbuf.answerback, target, registered);
 			received = out->len;
 			if (vflag) {
-				printf("%s: returning answerback to pid %d <- pid %d%s\n",
-				    getprogname(), pid, getpid(), kflag ? " (slow)" : "");
+				printf("%s: returning answerback to pid %d <- pid %d\n",
+				    getprogname(), pid, getpid());
 			}
 			continue;
 		}
@@ -211,8 +205,8 @@ coaccept_loop(char *registered, void * __capability target)
 		 * Loop; coaccept(2) will send the response back and then wait for the next one.
 		 */
 		if (vflag) {
-			printf("%s: returning op %d, len %zd to pid %d <- pid %d%s\n",
-			    getprogname(), out->op, out->len, pid, getpid(), kflag ? " (slow)" : "");
+			printf("%s: returning op %d, len %zd to pid %d <- pid %d\n",
+			    getprogname(), out->op, out->len, pid, getpid());
 		}
 	}
 }
@@ -297,7 +291,7 @@ main(int argc, char **argv)
 	char *tmp = NULL, *registered = NULL, *filename = NULL;
 	int capc, ch, chosen = -1, error;
 
-	while ((ch = getopt(argc, argv, "Cf:i:kn:v")) != -1) {
+	while ((ch = getopt(argc, argv, "Cf:i:n:v")) != -1) {
 		switch (ch) {
 		case 'C':
 			Cflag = true;
@@ -317,9 +311,6 @@ main(int argc, char **argv)
 				errx(1, "argument to -i must be a number");
 			if (chosen < 0)
 				usage();
-			break;
-		case 'k':
-			kflag = true;
 			break;
 		case 'n':
 			if (registered != NULL)

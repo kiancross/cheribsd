@@ -29,7 +29,7 @@
 .\"
 .\" $FreeBSD$
 .\"
-.Dd May 25, 2022
+.Dd December 16, 2026
 .Dt BINDS 1
 .Os
 .Sh NAME
@@ -37,7 +37,6 @@
 .Nd colocated socket bind service
 .Sh SYNOPSIS
 .Nm
-.Op Fl k
 .Op Fl p Ar port
 .Op Fl v
 .Ar command Op Ar args ...
@@ -64,11 +63,6 @@ service inserted into its inherited capability vector.
 .Pp
 The following options are available:
 .Bl -tag -width ".Fl s time"
-.It Fl k
-Use
-.Xr coaccept_slow 2
-instead of
-.Xr coaccept 2 .
 .It Fl p
 Specify the allowed IP port number.
 .It Fl v

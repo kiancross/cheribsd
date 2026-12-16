@@ -58,7 +58,7 @@ struct interposer {
 	pthread_t		i_pthread;
 };
 
-static bool Cflag = false, kflag = false, vflag = false;
+static bool Cflag = false, vflag = false;
 static pthread_mutex_t mtx;
 static pthread_cond_t donecv;
 static int pending;
@@ -67,7 +67,7 @@ static void
 usage(void)
 {
 
-	fprintf(stderr, "usage: cotrace [-Ckv] command [args ...]\n");
+	fprintf(stderr, "usage: cotrace [-Cv] command [args ...]\n");
 	exit(0);
 }
 
@@ -98,8 +98,8 @@ answerback(capv_answerback_t *out, const void * __capability target)
 	out->len = sizeof(*out);
 	out->op = 0;
 	snprintf(out->answerback, sizeof(out->answerback),
-	    "%s -- via cotrace(1), pid %d, threadid %d, tracing %#lp%s%s",
-	    tmp, getpid(), pthread_getthreadid_np(), target, kflag ? " (slow)" : "",
+	    "%s -- via cotrace(1), pid %d, threadid %d, tracing %#lp%s",
+	    tmp, getpid(), pthread_getthreadid_np(), target,
 	    mode ? "" : " (capsicum disabled)");
 }
 
@@ -146,12 +146,9 @@ interpose(void *tmp)
 		/*
 		 * Receive cocalls from the child process.
 		 */
-		if (kflag)
-			received = coaccept_slow(&cookie, out, received, in, sizeof(inbuf));
-		else
-			received = coaccept(&cookie, out, received, in, sizeof(inbuf));
+		received = coaccept(&cookie, out, received, in, sizeof(inbuf));
 		if (received < 0) {
-			warn("%s", kflag ? "coaccept_slow" : "coaccept");
+			warn("coaccept");
 			/*
 			 * Don't really have a cocall to respond to; just go around.
 			 */
@@ -173,16 +170,16 @@ interpose(void *tmp)
 			pthread_mutex_unlock(&mtx);
 			if (error != 0)
 				warn("cocachedpid");
-			printf("%s: cocall from pid %d[%d] -> pid %d, received %zd, len %zd, op %d%s: \"%s\"\n",
+			printf("%s: cocall from pid %d[%d] -> pid %d, received %zd, len %zd, op %d: \"%s\"\n",
 			    getprogname(), pid, interposer->i_index, getpid(), received, in->len, in->op,
-			    kflag ? " (slow)" : "", dumpbuf);
+			    dumpbuf);
 		} else {
 			dumpbuf[66] = '.';
 			dumpbuf[67] = '.';
 			dumpbuf[68] = '.';
 			dumpbuf[69] = '\0';
 
-			printf("-> %d: \"%s\"%s\n", interposer->i_index, dumpbuf, kflag ? " (slow)" : "");
+			printf("-> %d: \"%s\"\n", interposer->i_index, dumpbuf);
 		}
 
 		if ((size_t)received != in->len) {
@@ -201,12 +198,9 @@ interpose(void *tmp)
 		/*
 		 * Forward the call.  Note the reversed directions.
 		 */
-		if (kflag)
-			received = cocall_slow(interposer->i_target, in, received, out, sizeof(outbuf));
-		else
-			received = cocall(interposer->i_target, in, received, out, sizeof(outbuf));
+		received = cocall(interposer->i_target, in, received, out, sizeof(outbuf));
 		if (received < 0) {
-			warn("%s", kflag ? "cocall_slow" : "cocall");
+			warn("cocall");
 			out->len = received = 0;
 			// XXX we should send back error response
 		}
@@ -219,16 +213,16 @@ interpose(void *tmp)
 			err(1, "strvisx");
 
 		if (vflag) {
-			printf("%s: returning to pid %d[%d] <- pid %d, len %zd, op %d: \"%s\"%s\n",
+			printf("%s: returning to pid %d[%d] <- pid %d, len %zd, op %d: \"%s\"\n",
 			    getprogname(), pid, interposer->i_index, getpid(), out->len, out->op,
-			    dumpbuf, kflag ? " (slow)" : "");
+			    dumpbuf);
 		} else {
 			dumpbuf[66] = '.';
 			dumpbuf[67] = '.';
 			dumpbuf[68] = '.';
 			dumpbuf[69] = '\0';
 
-			printf("<- %d: \"%s\"%s\n", interposer->i_index, dumpbuf, kflag ? " (slow)" : "");
+			printf("<- %d: \"%s\"\n", interposer->i_index, dumpbuf);
 		}
 
 		/*
@@ -238,8 +232,8 @@ interpose(void *tmp)
 			answerback(&outbuf.answerback, interposer->i_target);
 			received = out->len;
 			if (vflag) {
-				printf("%s: returning answerback to pid[%d] %d <- pid %d%s\n",
-				    getprogname(), pid, interposer->i_index, getpid(), kflag ? " (slow)" : "");
+				printf("%s: returning answerback to pid[%d] %d <- pid %d\n",
+				    getprogname(), pid, interposer->i_index, getpid());
 			}
 		}
 
@@ -258,13 +252,10 @@ main(int argc, char **argv)
 	pid_t pid;
 	int capc, ch, error, i, status;
 
-	while ((ch = getopt(argc, argv, "Ckv")) != -1) {
+	while ((ch = getopt(argc, argv, "Cv")) != -1) {
 		switch (ch) {
 		case 'C':
 			Cflag = true;
-			break;
-		case 'k':
-			kflag = true;
 			break;
 		case 'v':
 			vflag = true;

@@ -62,13 +62,13 @@ struct pathname {
 };
 
 LIST_HEAD(, pathname) pathnames = LIST_HEAD_INITIALIZER(pathnames);
-static bool kflag = false, qflag = false, vflag = false;
+static bool qflag = false, vflag = false;
 
 static void
 usage(void)
 {
 
-	fprintf(stderr, "usage: paths [-kqv] [-r path] [-w path] command [args ...]\n");
+	fprintf(stderr, "usage: paths [-qv] [-r path] [-w path] command [args ...]\n");
 	exit(0);
 }
 
@@ -101,8 +101,6 @@ answerback(capv_paths_return_t *pathsp)
 	LIST_FOREACH(r, &pathnames, p_link)
 		sbuf_printf(&sb, " -r %s", r->p_path);
 	sbuf_printf(&sb, ", pid %d", getpid());
-	if (kflag)
-		sbuf_printf(&sb, " (slow)");
 	if (mode == 0)
 		sbuf_printf(&sb, " (capsicum disabled)");
 
@@ -248,11 +246,8 @@ main(int argc, char **argv)
 
 	LIST_INIT(&pathnames);
 
-	while ((ch = getopt(argc, argv, "kqr:w:v")) != -1) {
+	while ((ch = getopt(argc, argv, "qr:w:v")) != -1) {
 		switch (ch) {
-		case 'k':
-			kflag = true;
-			break;
 		case 'q':
 			qflag = true;
 			break;
@@ -350,12 +345,9 @@ main(int argc, char **argv)
 		/*
 		 * Send back a response, if any, and wait for the next call.
 		 */
-		if (kflag)
-			received = coaccept_slow(&cookie, &out, out.len, &in, sizeof(in));
-		else
-			received = coaccept(&cookie, &out, out.len, &in, sizeof(in));
+		received = coaccept(&cookie, &out, out.len, &in, sizeof(in));
 		if (received < 0) {
-			warn("%s", kflag ? "coaccept_slow" : "coaccept");
+			warn("coaccept");
 			memset(&out, 0, sizeof(out));
 			continue;
 		}
@@ -367,9 +359,9 @@ main(int argc, char **argv)
 			error = cocachedpid(&pid, cookie);
 			if (error != 0)
 				warn("cogetpid");
-			printf("%s: len %zd from pid %d -> pid %d%s\n",
+			printf("%s: len %zd from pid %d -> pid %d\n",
 			    getprogname(),
-			    in.len, pid, getpid(), kflag ? " (slow)" : "");
+			    in.len, pid, getpid());
 		}
 
 		respond(&in, received, &out);
@@ -378,8 +370,8 @@ main(int argc, char **argv)
 		 * Send the response back and loop.
 		 */
 		if (vflag) {
-			printf("%s: returning to pid %d <- pid %d: len %zd%s\n",
-			    getprogname(), pid, getpid(), out.len, kflag ? " (slow)" : "");
+			printf("%s: returning to pid %d <- pid %d: len %zd\n",
+			    getprogname(), pid, getpid(), out.len);
 		}
 	}
 }

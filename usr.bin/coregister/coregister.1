@@ -29,7 +29,7 @@
 .\"
 .\" $FreeBSD$
 .\"
-.Dd September 3, 2022
+.Dd December 16, 2026
 .Dt COREGISTER 1
 .Os
 .Sh NAME
@@ -38,13 +38,11 @@
 .Sh SYNOPSIS
 .Nm
 .Op Fl C
-.Op Fl k
 .Op Fl v
 .Fl i Ar index
 .Fl n Ar new-name
 .Nm
 .Op Fl C
-.Op Fl k
 .Op Fl v
 .Fl i Ar index
 .Fl f Ar path
@@ -84,11 +82,6 @@ in the capability vector inherited from the parent process.
 .It Fl n
 Publish the service under
 .Ar new-name .
-.It Fl k
-Use
-.Xr coaccept_slow 2
-instead of
-.Xr coaccept 2 .
 .It Fl v
 Be verbose.
 .El
