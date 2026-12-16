@@ -281,9 +281,16 @@ colocation_suword(void * __capability addr, long value)
 	KASSERT(error == 0, ("%s: suword to %#lp failed", __func__, addr));
 }
 
+/*
+ * Set *callercapp to a capability to the SCB of the caller whose cocall td is
+ * serving, and return true.  Return false if td is not serving a cocall.
+ */
 static bool
-colocation_fetch_caller_scb(struct thread *td, struct switchercb *scbp)
+colocation_fetch_caller_cap(struct thread *td,
+    struct switchercb * __capability *callercapp)
 {
+	struct switchercb scb;
+
 	if (td->td_scb == NULL) {
 		/*
 		 * We've never called cosetup(2).
@@ -292,21 +299,33 @@ colocation_fetch_caller_scb(struct thread *td, struct switchercb *scbp)
 		return (false);
 	}
 
-	colocation_copyin_scb(td->td_scb, scbp);
+	colocation_copyin_scb(td->td_scb, &scb);
 
-	if (cheri_gettag(scbp->scb_caller_scb) == 0 ||
-	    cheri_getlen(scbp->scb_caller_scb) == 0) {
+	if (cheri_gettag(scb.scb_caller_scb) == 0 ||
+	    cheri_getlen(scb.scb_caller_scb) == 0) {
 		/*
 		 * Not in cocall.
 		 */
 		COLOCATION_DEBUG("not in cocall (caller_scb %#lp tag %d, len %zd)",
-		   scbp->scb_caller_scb,
-		   cheri_gettag(scbp->scb_caller_scb),
-		   cheri_getlen(scbp->scb_caller_scb));
+		   scb.scb_caller_scb,
+		   cheri_gettag(scb.scb_caller_scb),
+		   cheri_getlen(scb.scb_caller_scb));
 		return (false);
 	}
 
-	colocation_copyin_scb(scbp->scb_caller_scb, scbp);
+	*callercapp = scb.scb_caller_scb;
+	return (true);
+}
+
+static bool
+colocation_fetch_caller_scb(struct thread *td, struct switchercb *scbp)
+{
+	struct switchercb * __capability callercap;
+
+	if (!colocation_fetch_caller_cap(td, &callercap))
+		return (false);
+
+	colocation_copyin_scb(callercap, scbp);
 
 	return (true);
 }
@@ -1197,16 +1216,16 @@ sys_cogetcallerpid(struct thread *td, struct cogetcallerpid_args *uap)
 int
 kern_cogetcallerpid(struct thread *td, pid_t * __capability pidp)
 {
-	struct switchercb scb;
+	struct switchercb * __capability callercap;
 	bool is_callee;
 	pid_t pid;
 	int error;
 
-	is_callee = colocation_fetch_caller_scb(td, &scb);
+	is_callee = colocation_fetch_caller_cap(td, &callercap);
 	if (!is_callee)
 		return (ESRCH);
 
-	pid = scb.scb_home_td->td_proc->p_pid;
+	pid = colocation_scb_home_td(callercap)->td_proc->p_pid;
 	error = copyout(&pid, pidp, sizeof(pid));
 
 	return (error);
@@ -1262,7 +1281,6 @@ kern_cocall_slow(void * __capability target,
 {
 	struct switchercb targetscb;
 	struct switchercb * __capability targetcap, * __capability tdcap;
-	struct thread *targettd __diagused;
 	ssize_t retval;
 	int error;
 
@@ -1360,8 +1378,8 @@ again:
 	colocation_sucap(&tdcap->scb_inbuf, inbuf);
 	colocation_suword(&tdcap->scb_inlen, inlen);
 
-	targettd = (__cheri_fromcap struct thread *)targetscb.scb_home_td;
-	KASSERT(targettd != NULL, ("%s: NULL targettd?\n", __func__));
+	KASSERT(colocation_scb_home_td(targetcap) != NULL,
+	    ("%s: the callee's home thread has exited\n", __func__));
 
 	// XXX: What happens when the callee thread dies while we are here?
 	//      We need to hold it somehow.
@@ -1412,6 +1430,7 @@ kern_coaccept_slow(void * __capability * __capability cookiep,
 {
 	struct switchercb scb, callerscb;
 	struct switchercb * __capability tdcap;
+	struct thread *callertd;
 	void * __capability cookie;
 	size_t copied;
 	int error;
@@ -1455,6 +1474,7 @@ kern_coaccept_slow(void * __capability * __capability cookiep,
 		 */
 		is_callee = colocation_fetch_caller_scb(curthread, &callerscb);
 		KASSERT(is_callee, ("%s: no caller?", __func__));
+		callertd = colocation_scb_home_td(scb.scb_caller_scb);
 
 		/*
 		 * Move data from callee to caller.
@@ -1464,15 +1484,14 @@ kern_coaccept_slow(void * __capability * __capability cookiep,
 		copied = MIN(outlen, callerscb.scb_inlen);
 		error = copyuser(outbuf, callerscb.scb_inbuf, copied);
 		if (error != 0) {
-			callerscb.scb_home_td->td_proc->p_cocall_slow_retval =
-			    -error;
+			callertd->td_proc->p_cocall_slow_retval = -error;
 			SWITCHER_UNLOCK();
 			COLOCATION_DEBUG("copyuser error %d, waking up %lp",
-			    error, callerscb.scb_home_td->td_scb);
+			    error, callertd->td_scb);
 			wakeup_slow_callers();
 			return (error);
 		}
-		callerscb.scb_home_td->td_proc->p_cocall_slow_retval = copied;
+		callertd->td_proc->p_cocall_slow_retval = copied;
 
 		wakeup_slow_callers();
 	}
