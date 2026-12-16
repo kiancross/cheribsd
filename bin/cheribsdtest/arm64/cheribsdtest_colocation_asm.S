@@ -492,4 +492,79 @@ ENTRY(enter_switcher_with_markers)
 	RETURN
 END(enter_switcher_with_markers)
 
+/*
+ * The q0-q7 and q16-q31 helper's frame starts like the others, and then
+ * holds the caller's c29, which blrs overwrites with the unsealed data
+ * capability.  The helper saves none of q0-q7 and q16-q31, because AAPCS
+ * lets any function overwrite them.
+ */
+#define	Q0_Q7_Q16_Q31_C29_OFF		SAVED_REGS_OFF
+#define	Q0_Q7_Q16_Q31_FRAME_SIZE	(Q0_Q7_Q16_Q31_C29_OFF + REG_WIDTH)
+
+/*
+ * ssize_t enter_switcher_with_q0_q7_q16_q31(void *code, void *data,
+ *     void *target_or_cookiep, const struct fp_q_value *markers,
+ *     struct fp_q_value *values);
+ *
+ * Loads markers[0..23] into q0-q7 and q16-q31, enters the switcher
+ * through the sealed pair code and data, and stores q0-q7 and q16-q31 to
+ * values[0..23] when the switcher returns.  The arguments and the return
+ * value are as for enter_switcher_with_markers, except that this helper
+ * always sends from the scratch buffer.
+ *
+ * Compiled code may use any of these registers, so only assembly can keep
+ * the markers in them until the switcher runs, and read them before
+ * anything else writes them.
+ */
+ENTRY(enter_switcher_with_q0_q7_q16_q31)
+	sub	REGN(sp), REGN(sp), #Q0_Q7_Q16_Q31_FRAME_SIZE
+	stp	xzr, xzr, [REGN(sp)]	/* send no stale stack data */
+	str	REGN(lr), [REGN(sp), #SAVED_LR_OFF]
+	str	REG(4), [REGN(sp), #SAVED_VALUES_OFF]
+	str	REG(29), [REGN(sp), #Q0_Q7_Q16_Q31_C29_OFF]
+
+	ldp	q0,  q1,  [REG(3)]
+	ldp	q2,  q3,  [REG(3), #(2 * Q_WIDTH)]
+	ldp	q4,  q5,  [REG(3), #(4 * Q_WIDTH)]
+	ldp	q6,  q7,  [REG(3), #(6 * Q_WIDTH)]
+	ldp	q16, q17, [REG(3), #(8 * Q_WIDTH)]
+	ldp	q18, q19, [REG(3), #(10 * Q_WIDTH)]
+	ldp	q20, q21, [REG(3), #(12 * Q_WIDTH)]
+	ldp	q22, q23, [REG(3), #(14 * Q_WIDTH)]
+	ldp	q24, q25, [REG(3), #(16 * Q_WIDTH)]
+	ldp	q26, q27, [REG(3), #(18 * Q_WIDTH)]
+	ldp	q28, q29, [REG(3), #(20 * Q_WIDTH)]
+	ldp	q30, q31, [REG(3), #(22 * Q_WIDTH)]
+
+	/* The switcher's outbuf, outlen, inbuf, and inlen. */
+	mov	REG(3), REGN(sp)
+	mov	x4, #SCRATCH_SIZE
+	mov	REG(5), REGN(sp)
+	mov	x6, #SCRATCH_SIZE
+	blrs	REG(29), REG(0), REG(1)
+
+	/* Return an errno negated, as enter_switcher_with_markers does. */
+	cneg	x0, x0, cs
+
+	ldr	REG(9), [REGN(sp), #SAVED_VALUES_OFF]
+	stp	q0,  q1,  [REG(9)]
+	stp	q2,  q3,  [REG(9), #(2 * Q_WIDTH)]
+	stp	q4,  q5,  [REG(9), #(4 * Q_WIDTH)]
+	stp	q6,  q7,  [REG(9), #(6 * Q_WIDTH)]
+	stp	q16, q17, [REG(9), #(8 * Q_WIDTH)]
+	stp	q18, q19, [REG(9), #(10 * Q_WIDTH)]
+	stp	q20, q21, [REG(9), #(12 * Q_WIDTH)]
+	stp	q22, q23, [REG(9), #(14 * Q_WIDTH)]
+	stp	q24, q25, [REG(9), #(16 * Q_WIDTH)]
+	stp	q26, q27, [REG(9), #(18 * Q_WIDTH)]
+	stp	q28, q29, [REG(9), #(20 * Q_WIDTH)]
+	stp	q30, q31, [REG(9), #(22 * Q_WIDTH)]
+
+	ldr	REG(29), [REGN(sp), #Q0_Q7_Q16_Q31_C29_OFF]
+	ldr	REGN(lr), [REGN(sp), #SAVED_LR_OFF]
+	add	REGN(sp), REGN(sp), #Q0_Q7_Q16_Q31_FRAME_SIZE
+
+	RETURN
+END(enter_switcher_with_q0_q7_q16_q31)
+
 GNU_PROPERTY_AARCH64_FEATURE_1_NOTE(GNU_PROPERTY_AARCH64_FEATURE_1_VAL)

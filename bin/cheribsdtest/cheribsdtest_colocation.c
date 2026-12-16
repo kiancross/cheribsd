@@ -7112,6 +7112,170 @@ CHERIBSDTEST(colocation_switcher_coaccept_direct,
 		cheribsdtest_success();
 	}
 }
+
+/* The markers for q0-q7 come first, then those for q16-q31. */
+#define	Q0_Q7_Q16_Q31_COUNT	24
+
+/* Defined in arm64/cheribsdtest_colocation_asm.S. */
+ssize_t	enter_switcher_with_q0_q7_q16_q31(void *code, void *data,
+	    void *target_or_cookiep, const struct fp_q_value *markers,
+	    struct fp_q_value *values);
+
+/*
+ * Each side starts its markers from its own value, so that a switcher that
+ * gives each side back its own registers passes the check.
+ */
+#define	Q0_Q7_Q16_Q31_HIDDEN_CALLER_FIRST	0x3000000000000000ULL
+#define	Q0_Q7_Q16_Q31_HIDDEN_CALLEE_FIRST	0x5000000000000000ULL
+
+/*
+ * Every half of every marker differs, so a value in a failure message shows
+ * which side's register it came from.
+ */
+static void
+build_q0_q7_q16_q31_markers(struct fp_q_value markers[Q0_Q7_Q16_Q31_COUNT],
+    uint64_t first)
+{
+	int i;
+
+	for (i = 0; i < Q0_Q7_Q16_Q31_COUNT; i++) {
+		markers[i].low = first + 2 * i;
+		markers[i].high = first + 2 * i + 1;
+	}
+}
+
+/*
+ * Fail if one side read either half of a marker that the other side sent
+ * in the same register.  direction names the two sides.
+ */
+static void
+check_q0_q7_q16_q31_hidden(const struct fp_q_value sent[Q0_Q7_Q16_Q31_COUNT],
+    const struct fp_q_value got[Q0_Q7_Q16_Q31_COUNT], const char *direction)
+{
+	int i;
+
+	for (i = 0; i < Q0_Q7_Q16_Q31_COUNT; i++) {
+		if (got[i].low != sent[i].low && got[i].high != sent[i].high)
+			continue;
+
+		cheribsdtest_failure_errx("q%d passed from %s: got %#lx:%016lx",
+		    i < 8 ? i : i + 8, direction, got[i].high, got[i].low);
+	}
+}
+
+static void __dead2
+colocation_q0_q7_q16_q31_hidden_callee(void)
+{
+	struct fp_q_value markers[Q0_Q7_Q16_Q31_COUNT];
+	struct fp_q_value values[Q0_Q7_Q16_Q31_COUNT];
+	struct fp_q_value unchecked_values[Q0_Q7_Q16_Q31_COUNT];
+	void *coaccept_code;
+	void *coaccept_data;
+	intcap_t recv_buf = 0;
+	ssize_t ret;
+
+	/*
+	 * cosetup() keeps the sealed pair in variables private to libsys, so
+	 * get a copy with the raw syscall.
+	 */
+	if (_cosetup(COSETUP_COACCEPT, &coaccept_code, &coaccept_data) != 0)
+		err(EX_OSERR, "_cosetup");
+
+	if (coregister(COLOCATION_REGISTER_TEST_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	build_q0_q7_q16_q31_markers(markers,
+	    Q0_Q7_Q16_Q31_HIDDEN_CALLEE_FIRST);
+
+	/* Wait for the test's first cocall, and read what it left. */
+	ret = enter_switcher_with_q0_q7_q16_q31(coaccept_code, coaccept_data,
+	    NULL, markers, values);
+
+	if (ret < 0)
+		errc(EX_OSERR, (int)-ret, "enter_switcher_with_q0_q7_q16_q31");
+
+	/*
+	 * Reply to the first cocall with the markers loaded, and wait for the
+	 * test's second cocall, which asks for values[].
+	 */
+	ret = enter_switcher_with_q0_q7_q16_q31(coaccept_code, coaccept_data,
+	    NULL, markers, unchecked_values);
+
+	if (ret < 0)
+		errc(EX_OSERR, (int)-ret, "enter_switcher_with_q0_q7_q16_q31");
+
+	if (_coaccept(coaccept_code, coaccept_data, NULL, values,
+	    sizeof(values), &recv_buf, sizeof(recv_buf)) < 0)
+		err(EX_OSERR, "_coaccept");
+
+	errx(EX_SOFTWARE, "third coaccept returned");
+}
+
+/*
+ * The test is A and the worker is B.  Each loads its own markers into
+ * q0-q7 and q16-q31 just before it enters the switcher: A to cocall B, and
+ * B to reply.  B reads the registers when A's cocall reaches it, and A
+ * reads them when B's reply reaches it.  A second cocall then fetches what
+ * B read.
+ */
+CHERIBSDTEST(colocation_q0_q7_q16_q31_hidden,
+    "Check that neither side of a cocall can read the other's q0-q7 and "
+    "q16-q31",
+    .ct_child_func = colocation_q0_q7_q16_q31_hidden_callee,
+    .ct_xfail_reason =
+	"The switchers return to each side with q0-q7 and q16-q31 as the other "
+	"side left them")
+{
+	void *target;
+	void *cocall_code;
+	void *cocall_data;
+	struct fp_q_value caller_markers[Q0_Q7_Q16_Q31_COUNT];
+	struct fp_q_value callee_markers[Q0_Q7_Q16_Q31_COUNT];
+	struct fp_q_value caller_values[Q0_Q7_Q16_Q31_COUNT];
+	struct fp_q_value callee_values[Q0_Q7_Q16_Q31_COUNT];
+	intcap_t send_buf = 0;
+	ssize_t ret;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_REGISTER_TEST_SERVICE, pid);
+
+	if (_cosetup(COSETUP_COCALL, &cocall_code, &cocall_data) != 0)
+		cheribsdtest_failure_err("_cosetup");
+
+	/* Until B waits in its first coaccept, the switcher returns EAGAIN. */
+	while (!is_asleep_in(pid, "covacate"))
+		usleep(1000);
+
+	build_q0_q7_q16_q31_markers(caller_markers,
+	    Q0_Q7_Q16_Q31_HIDDEN_CALLER_FIRST);
+
+	ret = enter_switcher_with_q0_q7_q16_q31(cocall_code, cocall_data,
+	    target, caller_markers, caller_values);
+
+	if (ret < 0)
+		cheribsdtest_failure_errc((int)-ret,
+		    "enter_switcher_with_q0_q7_q16_q31");
+
+	cocall_or_fail(target, &send_buf, sizeof(send_buf), callee_values,
+	    sizeof(callee_values));
+
+	build_q0_q7_q16_q31_markers(callee_markers,
+	    Q0_Q7_Q16_Q31_HIDDEN_CALLEE_FIRST);
+
+	check_q0_q7_q16_q31_hidden(caller_markers, callee_values,
+	    "the caller to the callee");
+	check_q0_q7_q16_q31_hidden(callee_markers, caller_values,
+	    "the callee to the caller");
+
+	cheribsdtest_success();
+}
 #endif /* defined(__aarch64__) */
 #endif
 
