@@ -1396,6 +1396,41 @@ CHERIBSDTEST(colocation_capfromfd_bad_capp,
 	cheribsdtest_success();
 }
 
+static void
+scb_perms_check(const char *source, const void *cap)
+{
+	size_t extra_perms;
+
+	extra_perms = cheri_getperm(cap) & ~CHERI_CAP_USER_DATA_PERMS;
+	if (extra_perms != 0)
+		cheribsdtest_failure_errx("the capability to the SCB from %s "
+		    "has permissions %#zx beyond those of user data", source,
+		    extra_perms);
+}
+
+CHERIBSDTEST(colocation_scb_perms,
+    "Check that the capabilities to an SCB that _cosetup() and "
+    "coregister(2) return have no permissions beyond those of user data",
+    .ct_xfail_reason =
+	"The kernel derives both capabilities from the capability to the "
+	"SCB's mapping, which has the SW_VMEM permission")
+{
+	void *code;
+	void *data;
+	void *target;
+
+	if (_cosetup(COSETUP_COCALL, &code, &data) != 0)
+		cheribsdtest_failure_err("_cosetup");
+
+	if (coregister(NULL, &target) != 0)
+		cheribsdtest_failure_err("coregister");
+
+	scb_perms_check("_cosetup()", data);
+	scb_perms_check("coregister(2)", target);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_PID_REPLY_SERVICE	"colocation_pid_reply"
 
 static void __dead2
