@@ -114,7 +114,7 @@ static void db_show_frame_td(struct thread *, struct trapframe *);
 #endif
 
 static bool
-switcher_onfault(struct thread *td, struct trapframe *tf, int error)
+colocation_switcher_onfault(struct thread *td, struct trapframe *tf, int error)
 {
 #if __has_feature(capabilities)
 	const struct sysentvec *sv;
@@ -479,7 +479,7 @@ skip_pmap:
 		if (usermode) {
 			colocation_debug_switcher_trap(td, frame,
 			    "bad page fault");
-			if (!switcher_onfault(td, frame, EFAULT))
+			if (!colocation_switcher_onfault(td, frame, EFAULT))
 				call_trapsignal(td, sig, ucode, stval,
 				    frame->tf_scause & SCAUSE_CODE, 0);
 		} else {
@@ -661,7 +661,7 @@ do_trap_user(struct trapframe *frame)
 	case SCAUSE_STORE_ACCESS_FAULT:
 	case SCAUSE_INST_ACCESS_FAULT:
 		colocation_debug_switcher_trap(td, frame, "load/store fault");
-		if (!switcher_onfault(td, frame, EFAULT))
+		if (!colocation_switcher_onfault(td, frame, EFAULT))
 			call_trapsignal(td, SIGBUS, BUS_ADRERR, frame->tf_sepc,
 			    exception, 0);
 		userret(td, frame);
@@ -718,7 +718,7 @@ do_trap_user(struct trapframe *frame)
 		if (log_user_cheri_exceptions)
 			dump_cheri_exception(frame);
 		colocation_debug_switcher_trap(td, frame, "cheri fault");
-		if (!switcher_onfault(td, frame, EPROT)) {
+		if (!colocation_switcher_onfault(td, frame, EPROT)) {
 			/*
 			 * User accesses to invalid addresses in a compat64
 			 * process raise SIGSEGV under a non-CHERI kernel via
