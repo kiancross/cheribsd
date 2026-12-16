@@ -3081,6 +3081,160 @@ CHERIBSDTEST(colocation_callee_killed_while_hosted,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_COGETCALLERPID_AFTER_CALLER_EXIT_SERVICE \
+	"colocation_cogetcallerpid_after_caller_exit"
+
+struct cogetcallerpid_after_caller_exit_shared {
+	_Atomic(pid_t)	pid_before_exit;	/* 0 until B stores it */
+	atomic_int	error_after_exit;	/* -1 until B stores it */
+	atomic_bool	caller_reaped;
+};
+
+static void __dead2
+cogetcallerpid_after_caller_exit_callee(void)
+{
+	struct cogetcallerpid_after_caller_exit_shared *shared;
+	intcap_t buf = 0;
+	pid_t pid;
+
+	/* The test process's cocall delivers a pointer to the shared fields. */
+	if (coaccept(NULL, &buf, sizeof(buf), &shared, sizeof(shared)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	if (cogetcallerpid(&pid) != 0)
+		pid = -1;
+	atomic_store(&shared->pid_before_exit, pid);
+
+	while (!atomic_load(&shared->caller_reaped))
+		usleep(1000);
+
+	atomic_store(&shared->error_after_exit,
+	    cogetcallerpid(&pid) == 0 ? 0 : errno);
+
+	for (;;)
+		pause();
+}
+
+static void __dead2
+cogetcallerpid_after_caller_exit_caller(void)
+{
+	void *target;
+	intcap_t buf = 0;
+
+	target = child_wait_for_service(
+	    COLOCATION_COGETCALLERPID_AFTER_CALLER_EXIT_SERVICE);
+
+	/* The test process kills A before B replies. */
+	if (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "cocall");
+
+	errx(EX_SOFTWARE, "cocall returned");
+}
+
+static void
+colocation_cogetcallerpid_after_caller_exit_child(void)
+{
+	if (coregister_wins(
+	    COLOCATION_COGETCALLERPID_AFTER_CALLER_EXIT_SERVICE))
+		cogetcallerpid_after_caller_exit_callee();	/* callee B */
+
+	cogetcallerpid_after_caller_exit_caller();		/* caller A */
+}
+
+/*
+ * Two colocated processes share the test process P's vmspace: B is the callee
+ * and A is the caller, with kernel threads TA and TB.  P cocalls B first, to
+ * give B a pointer to the fields that they share.  B's first cogetcallerpid()
+ * sends B's code home, and P then kills A.
+ *
+ *	P>B
+ *	P<B
+ *	A>B		=> {TA->B, (A)}
+ *	B@		=> {(A)}
+ *	A is killed
+ *
+ * Property under test: once A has exited, B's cogetcallerpid() fails with
+ * ESRCH.
+ */
+CHERIBSDTEST(colocation_cogetcallerpid_after_caller_exit,
+    "Check that a callee's cogetcallerpid() fails with ESRCH once its caller "
+    "has exited",
+    .ct_child_func = colocation_cogetcallerpid_after_caller_exit_child,
+    .ct_check_skip = skip_known_panic,
+    .ct_xfail_reason =
+	"Once the caller's thread has exited, cogetcallerpid(2) dereferences "
+	"a NULL thread pointer, which panics the kernel")
+{
+	struct cogetcallerpid_after_caller_exit_shared shared = {
+		.pid_before_exit = 0,
+		.error_after_exit = -1,
+		.caller_reaped = false,
+	};
+	struct cogetcallerpid_after_caller_exit_shared *sharedp;
+	void *target;
+	intcap_t buf = 0;
+	pid_t callee, caller, waited;
+	int status;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(
+	    COLOCATION_COGETCALLERPID_AFTER_CALLER_EXIT_SERVICE, callee);
+
+	sharedp = &shared;
+	cocall_or_fail(target, &sharedp, sizeof(sharedp), &buf, sizeof(buf));
+
+	caller = fork();
+	if (caller == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (caller == 0)
+		cheribsdtest_coexec_child();
+
+	/* B stores its first result only once its code is home on TB. */
+	while (atomic_load(&shared.pid_before_exit) == 0) {
+		waited = waitpid(caller, &status, WNOHANG);
+		if (waited == -1)
+			cheribsdtest_failure_err("waitpid");
+
+		if (waited != 0)
+			cheribsdtest_failure_errx(
+			    "caller ended early: status 0x%x", status);
+
+		usleep(1000);
+	}
+
+	/* B is serving A's cocall, so an ESRCH below comes from A's exit. */
+	CHERIBSDTEST_VERIFY2(shared.pid_before_exit == caller,
+	    "cogetcallerpid() returned %d while the caller lived, expected %d",
+	    shared.pid_before_exit, caller);
+
+	if (kill(caller, SIGKILL) != 0)
+		cheribsdtest_failure_err("kill");
+
+	if (waitpid(caller, NULL, 0) != caller)
+		cheribsdtest_failure_err("waitpid");
+
+	atomic_store(&shared.caller_reaped, true);
+
+	while (atomic_load(&shared.error_after_exit) == -1)
+		usleep(1000);
+
+	CHERIBSDTEST_VERIFY2(shared.error_after_exit == ESRCH,
+	    "cogetcallerpid() after the caller exited gave error %d, expected "
+	    "ESRCH (%d)", shared.error_after_exit, ESRCH);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_FIRST_COACCEPT_SERVICE	"colocation_first_coaccept"
 
 static void __dead2
