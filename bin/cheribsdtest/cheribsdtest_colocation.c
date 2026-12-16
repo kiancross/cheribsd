@@ -4462,11 +4462,7 @@ colocation_signal_in_cocall_child(void)
 CHERIBSDTEST(colocation_signal_in_cocall,
     "Check that the signal frame of a caller whose cocall waits for a busy "
     "callee holds no unsealed capability to its SCB",
-    .ct_child_func = colocation_signal_in_cocall_child,
-    .ct_xfail_reason =
-	"The kernel runs the handler while the caller's PC is in the cocall "
-	"switcher, whose registers hold an unsealed capability to the caller's "
-	"SCB")
+    .ct_child_func = colocation_signal_in_cocall_child)
 {
 	busy_callee_run(COLOCATION_SIGNAL_IN_COCALL_SERVICE);
 	cheribsdtest_success();

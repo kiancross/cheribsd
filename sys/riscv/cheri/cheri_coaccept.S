@@ -45,6 +45,11 @@
  * Register usage: we save and restore csp and cra.  The rest gets zeroed;
  * the libc wrappers are responsible for saving and restoring the context.
  *
+ * While the PC is in a switcher, the kernel holds back caught signals, because
+ * a handler's signal frame would hold the switcher's registers (see
+ * colocation_handler_must_wait()).  The exception is the call to covacate(2)
+ * below.
+ *
  * Layout of 'struct switchercb', pointed to by ct6/idc (callee side) and,
  * later on, ct0 (caller side), is described in sys/riscv/include/proc.h.
  */
@@ -83,8 +88,6 @@ SWITCHER_LABEL(switcher_coaccept_lock_end)
 	/*
 	 * Save the callee's stack pointer and return address (PCC)
 	 * in the callee's control block.
-	 *
-	 * XXX: Make sure the IDC is cleared if we get a signal while here.
 	 */
 	SWITCHER_SAVE callee
 
@@ -117,6 +120,7 @@ SWITCHER_LABEL(switcher_coaccept_lock_end)
 	 */
 	cmove	callee, cnull
 	li	t0, SYS_covacate
+SWITCHER_LABEL(switcher_coaccept_covacate)
 	ecall
 
 	/* Not reached: covacate(2) does not return. */

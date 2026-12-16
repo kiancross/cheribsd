@@ -106,6 +106,7 @@ userret(struct thread *td, struct trapframe *frame)
 		thread_lock(td);
 		if ((p->p_flag & P_PPWAIT) == 0 &&
 		    (td->td_pflags & TDP_SIGFASTBLOCK) == 0 &&
+		    (td->td_pflags2 & TDP2_SIGHELD) == 0 &&
 		    SIGPENDING(td) && !td_ast_pending(td, TDA_AST) &&
 		    !td_ast_pending(td, TDA_SIG)) {
 			thread_unlock(td);

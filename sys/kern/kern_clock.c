@@ -506,6 +506,11 @@ hardclock(int cnt, int usermode)
 	    timevalisset(&pstats->p_timer[ITIMER_VIRTUAL].it_value) ||
 	    timevalisset(&pstats->p_timer[ITIMER_PROF].it_value)))
 		hardclock_itimer(td, pstats, cnt, usermode);
+#if __has_feature(capabilities)
+	/* Send TDA_SIG again for the signals that ast_sig() holds back. */
+	if (__predict_false((td->td_pflags2 & TDP2_SIGHELD) != 0))
+		ast_sched(td, TDA_SIG);
+#endif
 
 #ifdef	HWPMC_HOOKS
 	if (PMC_CPU_HAS_SAMPLES(PCPU_GET(cpuid)))

@@ -59,8 +59,6 @@ SWITCHER_ENTRY(switcher_cocall)
 
 	/*
 	 * Save the caller's CPU context in the caller's control block.
-	 *
-	 * XXX: Make sure the IDC is cleared if we get a signal while here.
 	 */
 	SWITCHER_SAVE c29, start_label=switcher_cocall_save_start, \
 	    end_label=switcher_cocall_save_end

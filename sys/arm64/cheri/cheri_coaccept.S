@@ -46,6 +46,11 @@
  * As in the cocall switcher, the "caller" is the code that called
  * cocall(2).  We -- the code calling into coaccept(2) -- are the callee.
  *
+ * While the PC is in a switcher, the kernel holds back caught signals, because
+ * a handler's signal frame would hold the switcher's registers (see
+ * colocation_handler_must_wait()).  The exception is the call to covacate(2)
+ * below.
+ *
  * The switchercb is pointed to by c29 (callee side) and, later on,
  * c8 (caller side).
  */
@@ -81,8 +86,6 @@ SWITCHER_LABEL(switcher_coaccept_lock_end)
 
 	/*
 	 * Save the callee's CPU context in the callee's control block.
-	 *
-	 * XXX: Make sure the IDC is cleared if we get a signal while here.
 	 */
 	SWITCHER_SAVE c29
 
@@ -114,6 +117,7 @@ SWITCHER_LABEL(switcher_coaccept_lock_end)
 	 */
 	mov	x29, 0
 	mov	x8, SYS_covacate
+SWITCHER_LABEL(switcher_coaccept_covacate)
 	svc	#0
 
 	/* Not reached: covacate(2) does not return. */

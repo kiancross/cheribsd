@@ -905,6 +905,27 @@ colocation_switcher_onfault(struct thread *td, struct trapframe *trapframe,
 }
 
 /*
+ * Return true if a signal handler must not run on td yet, because td's PC is in
+ * a switcher.  The handler's signal frame would hold the switcher's registers,
+ * among them unsealed capabilities to SCBs.  The exception is the coaccept
+ * switcher's call to covacate(2), before which the switcher zeroes its
+ * capability to the SCB, so that a callee waiting for a cocall still gets its
+ * signals.
+ */
+bool
+colocation_handler_must_wait(struct thread *td)
+{
+	const struct sysentvec *sv;
+	vm_offset_t pc;
+
+	sv = td->td_proc->p_sysent;
+	pc = TRAPF_PC(td->td_frame);
+	return (colocation_pc_in_switcher(td, td->td_frame) &&
+	    pc != switcher_user_address(sv, switcher_coaccept,
+	    switcher_coaccept_covacate));
+}
+
+/*
  * Setup the per-thread switcher control block.
  */
 static int
@@ -1233,8 +1254,8 @@ kern_covacate(struct thread *td)
 	 *
 	 * XXX: as a result, coaccept() never fails with EINTR, even when its
 	 * wait is interrupted by a signal whose handler was installed without
-	 * SA_RESTART.  Revisit this when signal delivery inside the switcher
-	 * is fixed.
+	 * SA_RESTART.  An EINTR must resume the callee from the context saved
+	 * in its SCB, with its lock closed first.
 	 */
 	return (ERESTART);
 }

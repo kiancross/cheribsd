@@ -205,6 +205,7 @@ enum colocation_trap_kind {
 
 void	colocation_cleanup(struct thread *td);
 struct thread	*colocation_guest_home(struct thread *td);
+bool	colocation_handler_must_wait(struct thread *td);
 bool	colocation_proc_has_scb(struct proc *p);
 void	colocation_thread_exit(struct thread *td);
 bool	colocation_vacate_or_sleep(struct thread *td,

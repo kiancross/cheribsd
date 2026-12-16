@@ -69,6 +69,17 @@ syscallenter(struct thread *td)
 	td->td_pticks = 0;
 	if (__predict_false(td->td_cowgen != atomic_load_int(&p->p_cowgen)))
 		thread_cow_update(td);
+#if __has_feature(capabilities)
+	/*
+	 * Stop holding back signals (see ast_sig()), so that they can interrupt
+	 * the syscall's sleeps, and send them again, so that ast_sig() decides
+	 * afresh after the syscall.
+	 */
+	if (__predict_false((td->td_pflags2 & TDP2_SIGHELD) != 0)) {
+		td->td_pflags2 &= ~TDP2_SIGHELD;
+		ast_sched(td, TDA_SIG);
+	}
+#endif
 	traced = (p->p_flag & P_TRACED) != 0;
 	if (__predict_false(traced || td->td_dbgflags & TDB_USERWR)) {
 		PROC_LOCK(p);

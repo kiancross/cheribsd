@@ -298,7 +298,7 @@ ast_sig(struct thread *td, int tda)
 	struct thread *hometd;
 #endif
 	int old_boundary, sig;
-	bool has_guest, resched_sigs;
+	bool has_guest, hold, resched_sigs;
 
 	p = td->td_proc;
 
@@ -315,7 +315,8 @@ ast_sig(struct thread *td, int tda)
 		 * See comment in userret() about P_PPWAIT.
 		 */
 		if ((p->p_flag & P_PPWAIT) == 0 &&
-		    (td->td_pflags & TDP_SIGFASTBLOCK) == 0) {
+		    (td->td_pflags & TDP_SIGFASTBLOCK) == 0 &&
+		    (td->td_pflags2 & TDP2_SIGHELD) == 0) {
 			if (SIGPENDING(td) && ((tda | td->td_ast) &
 			    (TDAI(TDA_SIG) | TDAI(TDA_AST))) == 0) {
 				thread_unlock(td); /* fix dumps */
@@ -331,6 +332,7 @@ ast_sig(struct thread *td, int tda)
 #endif
 
 	has_guest = false;
+	hold = false;
 #if __has_feature(capabilities)
 	/*
 	 * Leave signals pending while a guest runs on this thread: the
@@ -342,7 +344,17 @@ ast_sig(struct thread *td, int tda)
 		//printf("%s: bingo, td %p, hometd %p\n", __func__, td, hometd);
 		has_guest = true;
 	}
+	hold = colocation_handler_must_wait(td);
 #endif
+
+	/*
+	 * While TDP2_SIGHELD is set, issignal() skips caught signals, so that
+	 * no handler runs while the PC is in a switcher.
+	 */
+	if (hold)
+		td->td_pflags2 |= TDP2_SIGHELD;
+	else
+		td->td_pflags2 &= ~TDP2_SIGHELD;
 
 	/*
 	 * Check for signals. Unlocked reads of p_pendingcnt or
@@ -367,6 +379,14 @@ ast_sig(struct thread *td, int tda)
 	} else {
 		resched_sigs = false;
 	}
+
+	/*
+	 * Nothing else sends TDA_SIG for a signal held back here, so while
+	 * TDP2_SIGHELD is set, hardclock() and syscallenter() send it again.
+	 * Keep the flag only while a signal waits.
+	 */
+	if (hold && !SIGPENDING(td))
+		td->td_pflags2 &= ~TDP2_SIGHELD;
 
 	/*
 	 * Handle deferred update of the fast sigblock value, after
@@ -3435,6 +3455,12 @@ issignal(struct thread *td)
 		sigpending = td->td_sigqueue.sq_signals;
 		SIGSETOR(sigpending, p->p_sigqueue.sq_signals);
 		SIGSETNAND(sigpending, td->td_sigmask);
+		/*
+		 * While ast_sig() holds back handlers, skip caught signals;
+		 * kill and stop still act.
+		 */
+		if ((td->td_pflags2 & TDP2_SIGHELD) != 0)
+			SIGSETNAND(sigpending, p->p_sigacts->ps_sigcatch);
 
 		if ((p->p_flag & P_PPWAIT) != 0 || (td->td_flags &
 		    (TDF_SBDRY | TDF_SERESTART | TDF_SEINTR)) == TDF_SBDRY)
