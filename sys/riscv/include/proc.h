@@ -72,8 +72,9 @@ struct switchercb {
 
 	/*
 	 * (g) Guest: the SCB of the code running on this SCB's home thread.
-	 * When the home thread is running its own code, or is vacant, the field
-	 * points to this SCB.
+	 * When the home thread is running its own code, the field points to
+	 * this SCB.  When the home thread is vacant, waiting in covacate(2) for
+	 * its own code to come back, the field is NULL.
 	 */
 	struct switchercb * __capability	scb_guest_scb;
 

@@ -102,7 +102,9 @@ void * __capability	capfd_sealcap = (void * __capability)-1;
  *          syscall.  The code is in only one of these at a time.  A callee
  *          writes these fields too, as it replies to the code's cocall.
  *
- *      g - Written only on this SCB's home thread.
+ *      g - Written only on this SCB's home thread, or by the kernel as it
+ *          sends that thread's own code home, which it does only while the
+ *          thread sleeps in covacate(2).
  *
  *      r - Written only by whatever moves this SCB's code: the switcher when
  *          it switches to that code, or the kernel when it sends that code
@@ -458,7 +460,7 @@ colocation_thread_exit(struct thread *td)
 	colocation_sucap(&tdcap->scb_home_td, NULL);
 	SWITCHER_UNLOCK();
 
-	colocation_sucap(&tdcap->scb_guest_scb, tdcap);
+	colocation_sucap(&tdcap->scb_guest_scb, NULL);
 
 	td->td_scb = NULL;
 }
@@ -696,7 +698,8 @@ colocation_vacate(struct thread *td,
 
 	/* td's thread is now vacant, and the guest's code is home. */
 	tdcap = td->td_scb;
-	colocation_sucap(&tdcap->scb_guest_scb, tdcap);
+	colocation_sucap(&tdcap->scb_guest_scb, NULL);
+	colocation_sucap(&guestcap->scb_guest_scb, guestcap);
 
 	/*
 	 * XXX: in a guest's first coaccept(), the guest's lock is already open,
@@ -1226,11 +1229,20 @@ sys_covacate(struct thread *td, struct covacate_args *uap)
 int
 kern_covacate(struct thread *td)
 {
+	struct switchercb * __capability tdcap;
 
 	KFAIL_POINT_CODE(DEBUG_FP, colocation_covacate_pre_sleep,
 	    /* do nothing */);
 
 	SWITCHER_LOCK();
+
+	/*
+	 * While td sleeps here, the state of td's own code is saved in td's
+	 * SCB, or that code runs on another thread, so no code is on td.
+	 */
+	tdcap = td->td_scb;
+	if (tdcap != NULL)
+		colocation_sucap(&tdcap->scb_guest_scb, NULL);
 
 	/*
 	 * A thread that tried to send code home to td before td was asleep here
