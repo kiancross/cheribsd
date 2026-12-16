@@ -1251,6 +1251,18 @@ CHERIBSDTEST(colocation_cocall_unwritable_input_buffer,
 	cheribsdtest_success();
 }
 
+CHERIBSDTEST(colocation_colookup_unregistered,
+    "Check that colookup(2) of a name that no process has registered fails "
+    "with ESRCH")
+{
+	void *target;
+
+	CHERIBSDTEST_CHECK_CALL_ERROR(
+	    colookup("colocation_colookup_unregistered", &target), ESRCH);
+
+	cheribsdtest_success();
+}
+
 static void
 bad_target_cocall(void *target, const char *what)
 {
