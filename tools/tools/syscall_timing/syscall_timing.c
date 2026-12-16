@@ -207,39 +207,6 @@ test_coping(uintmax_t num, uintmax_t int_arg, const char *path)
 	benchmark_stop();
 	return (i);
 }
-
-static uintmax_t
-test_coping_slow(uintmax_t num, uintmax_t int_arg, const char *path)
-{
-	void * __capability buf[int_arg / 16 /* XXX */ + 2];
-	void * __capability *capv, *target;
-	char *tmp;
-	uintmax_t i;
-	ssize_t received;
-	int capc, entry;
-
-	capvfetch(&capc, &capv);
-	if (capc <= 0)
-		errx(1, "no capability vector");
-
-	entry = strtol(path, &tmp, 10);
-	if (*tmp != '\0' || entry < 0)
-		errx(1, "-n requires a natural number");
-	if (entry >= capc)
-		errx(1, "entry %d >= capc %d", entry, capc);
-	target = capv[entry];
-
-	benchmark_start();
-	BENCHMARK_FOREACH(i, num) {
-		buf[0] = (void * __capability)(uintcap_t)int_arg;
-		buf[1] = NULL;
-		received = cocall_slow(target, buf, int_arg, buf, int_arg);
-		if (received < 0)
-			err(1, "cocall_slow");
-	}
-	benchmark_stop();
-	return (i);
-}
 #endif
 
 static uintmax_t
@@ -1026,13 +993,6 @@ static const struct test tests[] = {
 	{ "coping_80000", test_coping, .t_flags = FLAG_NAME, .t_int = 80000 },
 	{ "coping_800000", test_coping, .t_flags = FLAG_NAME, .t_int = 800000 },
 	{ "coping_8000000", test_coping, .t_flags = FLAG_NAME, .t_int = 8000000 },
-	{ "coping_slow_8", test_coping_slow, .t_flags = FLAG_NAME, .t_int = 8 },
-	{ "coping_slow_80", test_coping_slow, .t_flags = FLAG_NAME, .t_int = 80 },
-	{ "coping_slow_800", test_coping_slow, .t_flags = FLAG_NAME, .t_int = 800 },
-	{ "coping_slow_8000", test_coping_slow, .t_flags = FLAG_NAME, .t_int = 8000 },
-	{ "coping_slow_80000", test_coping_slow, .t_flags = FLAG_NAME, .t_int = 80000 },
-	{ "coping_slow_800000", test_coping_slow, .t_flags = FLAG_NAME, .t_int = 800000 },
-	{ "coping_slow_8000000", test_coping_slow, .t_flags = FLAG_NAME, .t_int = 8000000 },
 #endif
 	{ "create_unlink", test_create_unlink, .t_flags = FLAG_PATH },
 	{ "fork", test_fork, .t_flags = 0 },
