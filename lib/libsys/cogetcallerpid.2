@@ -73,7 +73,8 @@ The
 argument
 points outside the process's allocated address space.
 .It Bq Er ESRCH
-The calling thread is not serving a cocall.
+The calling thread is not serving a cocall,
+or the thread that made the cocall has exited.
 .El
 .Sh SEE ALSO
 .Xr copong 1 ,
