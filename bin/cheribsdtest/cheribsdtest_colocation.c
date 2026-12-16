@@ -4564,6 +4564,159 @@ CHERIBSDTEST(colocation_signal_interrupts_cocall,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_SIGNAL_WHILE_VACANT_SERVICE	"colocation_signal_while_vacant"
+
+/*
+ * How many times the test process checks, a millisecond apart, whether TA
+ * sleeps, and at how many of them TA must be asleep.  A thread that keeps
+ * waking for a held signal is awake nearly all the time.  TA need not be asleep
+ * at every check, because it may wake briefly once a clock tick to look at the
+ * signal again.
+ */
+#define	SIGNAL_WHILE_VACANT_CHECKS	100
+#define	SIGNAL_WHILE_VACANT_ASLEEP	90
+
+/* A's cocall waits for B's reply, so this handler must not run. */
+static void
+signal_while_vacant_handler(int sig __unused)
+{
+
+	_exit(EX_SOFTWARE);
+}
+
+static void __dead2
+signal_while_vacant_callee(void)
+{
+	intcap_t buf = 0;
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/*
+	 * B's code runs on TA.  pause(3) makes a syscall, which sends B's code
+	 * home to TB, and B never replies.
+	 */
+	for (;;)
+		pause();
+}
+
+static void __dead2
+signal_while_vacant_caller(void)
+{
+	intcap_t buf = 0;
+	void *target;
+
+	target = child_wait_for_service(COLOCATION_SIGNAL_WHILE_VACANT_SERVICE);
+
+	if (signal(SIGINT, signal_while_vacant_handler) == SIG_ERR)
+		err(EX_OSERR, "signal");
+
+	if (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "cocall");
+
+	errx(EX_SOFTWARE, "the cocall returned");
+}
+
+static void
+colocation_signal_while_vacant_child(void)
+{
+	if (coregister_wins(COLOCATION_SIGNAL_WHILE_VACANT_SERVICE))
+		signal_while_vacant_callee();	/* callee B */
+
+	signal_while_vacant_caller();		/* caller A */
+}
+
+/*
+ * Returns once A sleeps in covacate(2).  Fails the test if A has exited, as it
+ * does if its handler runs.
+ */
+static void
+signal_while_vacant_wait_for_sleep(pid_t caller)
+{
+	pid_t waited;
+	int status;
+
+	while (!is_asleep_in(caller, "covacate")) {
+		waited = waitpid(caller, &status, WNOHANG);
+		if (waited == -1)
+			cheribsdtest_failure_err("waitpid");
+
+		if (waited != 0)
+			cheribsdtest_failure_errx(
+			    "caller ended before SIGTERM: status 0x%x", status);
+
+		usleep(1000);
+	}
+}
+
+/*
+ * Two colocated processes share the test process P's vmspace: B is the callee
+ * and A is the caller, with kernel threads TA and TB.  B's code makes a syscall
+ * on TA, which sends it home to TB, where B holds A's cocall without replying.
+ * TA then waits in covacate(2) with no code on it.  P sends A SIGINT, which A
+ * catches, and then SIGTERM, which A does not.
+ *
+ *	A>B	=> {TA->B, (A)}
+ *	B@	=> {(A)}	SIGINT, then SIGTERM, to A
+ *
+ * Property under test: A's handler does not run while A's cocall waits, TA
+ * goes back to sleep once the SIGINT has woken it, and the SIGTERM ends A.
+ */
+CHERIBSDTEST(colocation_signal_while_vacant,
+    "Check that a caught signal to a caller waits while the caller's cocall "
+    "waits for its reply, and that SIGTERM still ends the caller",
+    .ct_child_func = colocation_signal_while_vacant_child,
+    .ct_xfail_reason =
+	"The kernel runs the caller's handler while the caller's cocall waits, "
+	"on the callee's registers and stack")
+{
+	pid_t callee, caller;
+	int asleep, i, status;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	(void)wait_for_service(COLOCATION_SIGNAL_WHILE_VACANT_SERVICE, callee);
+
+	caller = fork();
+	if (caller == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (caller == 0)
+		cheribsdtest_coexec_child();
+
+	signal_while_vacant_wait_for_sleep(caller);
+
+	if (kill(caller, SIGINT) != 0)
+		cheribsdtest_failure_err("kill");
+
+	signal_while_vacant_wait_for_sleep(caller);
+	asleep = 0;
+	for (i = 0; i < SIGNAL_WHILE_VACANT_CHECKS; i++) {
+		usleep(1000);
+		if (is_asleep_in(caller, "covacate"))
+			asleep++;
+	}
+	CHERIBSDTEST_VERIFY2(asleep >= SIGNAL_WHILE_VACANT_ASLEEP,
+	    "caller's thread was asleep at only %d of %d checks while its "
+	    "signal waited", asleep, SIGNAL_WHILE_VACANT_CHECKS);
+
+	if (kill(caller, SIGTERM) != 0)
+		cheribsdtest_failure_err("kill");
+
+	if (waitpid(caller, &status, 0) != caller)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM,
+	    "caller status 0x%x", status);
+
+	cheribsdtest_success();
+}
+
 #ifdef CHERIBSD_THREAD_TESTS
 /* How long a client's exit, or its cocall to an idle callee, may take. */
 #define	THREADED_CALLER_LIMIT_SEC	5
