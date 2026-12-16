@@ -4379,11 +4379,7 @@ CHERIBSDTEST(colocation_signal_while_serving,
     "Check that a caught signal to a callee waits while the callee's code "
     "serves a cocall on another thread, and reaches its handler once the "
     "callee has replied",
-    .ct_child_func = colocation_signal_while_serving_child,
-    .ct_xfail_reason =
-	"Nothing tells the callee's thread to check for the signal again when "
-	"the callee replies without a syscall, so the callee waits on with the "
-	"signal pending")
+    .ct_child_func = colocation_signal_while_serving_child)
 {
 	volatile int flag = 0;
 	time_t deadline;

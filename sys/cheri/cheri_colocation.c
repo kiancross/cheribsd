@@ -1301,8 +1301,14 @@ kern_covacate(struct thread *td)
 	 * sleeps until this wakeup, and then tries again.
 	 */
 	wakeup(VACATE_WCHAN(td));
-	(void)msleep(COVACATE_WCHAN(td), &switcher_lock,
-	    PPAUSE | PCATCH, "covacate", 0);
+
+	/*
+	 * While td holds back a signal, sleep for at most a clock tick, so that
+	 * ast_sig() looks at the signal again: a callee's hold ends when its
+	 * code replies to a cocall, which needs no kernel entry.
+	 */
+	(void)msleep(COVACATE_WCHAN(td), &switcher_lock, PPAUSE | PCATCH,
+	    "covacate", (td->td_pflags2 & TDP2_SIGHELD) != 0 ? 1 : 0);
 	SWITCHER_UNLOCK();
 
 	/*

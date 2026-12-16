@@ -90,7 +90,10 @@ replies to it.
 .Pp
 While the callee's code serves a cocall on the caller's thread, the callee's
 signal handlers do not run.
-They run once that code is sent home to the callee's own thread.
+They run once that code is sent home to the callee's own thread, or once the
+callee has replied and waits in
+.Fn coaccept
+again.
 .Pp
 Before calling
 .Fn coaccept
