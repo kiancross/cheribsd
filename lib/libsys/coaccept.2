@@ -88,6 +88,10 @@ fails in any other way, the caller keeps waiting, and the next
 .Fn coaccept
 replies to it.
 .Pp
+While the callee's code serves a cocall on the caller's thread, the callee's
+signal handlers do not run.
+They run once that code is sent home to the callee's own thread.
+.Pp
 Before calling
 .Fn coaccept
 for the first time, one must call

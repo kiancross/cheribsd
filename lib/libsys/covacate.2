@@ -82,8 +82,11 @@ Instead, when the thread's code comes back, the thread runs that code from
 where it stopped on the other thread.
 In the example above, B's thread makes the system call that B's code made on
 A's thread.
-If a signal interrupts the wait, the thread runs the signal handler and then
-resumes the wait.
+If a signal interrupts the wait of a callee in
+.Fn coaccept ,
+the thread runs the signal handler and then resumes the wait.
+While the thread's code is in a cocall or runs on another thread, signal
+handlers wait; a signal with the default action still acts.
 .Sh SEE ALSO
 .Xr coaccept 2 ,
 .Xr cocall 2

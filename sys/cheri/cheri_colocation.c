@@ -908,24 +908,76 @@ colocation_switcher_onfault(struct thread *td, struct trapframe *trapframe,
 }
 
 /*
- * Return true if a signal handler must not run on td yet, because td's PC is in
- * a switcher.  The handler's signal frame would hold the switcher's registers,
- * among them unsealed capabilities to SCBs.  The exception is the coaccept
- * switcher's call to covacate(2), before which the switcher zeroes its
- * capability to the SCB, so that a callee waiting for a cocall still gets its
- * signals.
+ * Return true if a signal handler must not run on td yet, which is while:
+ *
+ *  - td's PC is in a switcher.  The handler's signal frame would hold the
+ *    switcher's registers, among them unsealed capabilities to SCBs.  The
+ *    exception is the coaccept switcher's call to covacate(2), before which
+ *    the switcher zeroes its capability to the SCB, so that a callee waiting
+ *    for a cocall still gets its signals.
+ *
+ *  - no code is on td, and td's own code is not waiting in coaccept().  That
+ *    code is then in a cocall, which a signal cannot interrupt, or runs on
+ *    another thread.  td's frame is not that code's, so the handler would
+ *    run on another process's stack, or on a stack that td's code is using
+ *    elsewhere.
+ *
+ * ast_sig() calls this on every AST, so read only the SCB fields needed, as
+ * colocation_fetch_guest_cap() does.
  */
 bool
 colocation_handler_must_wait(struct thread *td)
 {
+	struct switchercb * __capability tdcap;
+	struct switchercb * __capability guestcap;
+	struct switchercb * __capability lockcap;
 	const struct sysentvec *sv;
+	vm_offset_t covacate_pc;
 	vm_offset_t pc;
+	int error;
 
 	sv = td->td_proc->p_sysent;
 	pc = TRAPF_PC(td->td_frame);
-	return (colocation_pc_in_switcher(td, td->td_frame) &&
-	    pc != switcher_user_address(sv, switcher_coaccept,
-	    switcher_coaccept_covacate));
+
+	/*
+	 * While td is in covacate(2), its PC is just after the switcher's
+	 * syscall instruction, and once covacate(2) has returned ERESTART, on
+	 * that instruction.
+	 */
+	covacate_pc = switcher_user_address(sv, switcher_coaccept,
+	    switcher_coaccept_covacate);
+	if (colocation_pc_in_switcher(td, td->td_frame) && pc != covacate_pc &&
+	    pc != covacate_pc + 4)
+		return (true);
+
+	tdcap = td->td_scb;
+	if (tdcap == NULL)
+		return (false);
+
+	error = fuecap(&tdcap->scb_guest_scb, (intcap_t *)&guestcap);
+	if (!KASSERT_PROC(error == 0, td->td_proc,
+	    ("%s: fuecap from %#lp failed\n", __func__, &tdcap->scb_guest_scb)))
+		return (false);
+
+	if (guestcap != NULL)
+		return (false);
+
+	/*
+	 * td's lock is open only while td's code waits in coaccept().
+	 *
+	 * XXX: nothing closes the lock while a handler runs.  A cocall can take
+	 * it just after this read, and then runs td's code on the stack that
+	 * the handler uses.  If the handler itself makes a cocall, a second
+	 * handler can run on td before the reply, on a stack that other code is
+	 * using.  Closing the lock before the handler runs would stop both.
+	 */
+	error = fuecap(&tdcap->scb_caller_scb, (intcap_t *)&lockcap);
+	if (!KASSERT_PROC(error == 0, td->td_proc,
+	    ("%s: fuecap from %#lp failed\n", __func__,
+	    &tdcap->scb_caller_scb)))
+		return (false);
+
+	return (cheri_gettag(lockcap) != 0);
 }
 
 /*

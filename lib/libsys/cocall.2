@@ -64,6 +64,14 @@ will spin retrying.
 If you are observing this, it usually means the service should keep
 separate threads - and thus separate targets - for each caller.
 .Pp
+From the time the callee starts to run the call until it replies, the caller's
+signal handlers do not run.
+.\" XXX: This describes what the kernel does until it can bring the caller's
+.\" code back to its own thread for a signal.  The alternative is to leave the
+.\" extra wait undocumented.
+If the callee makes a system call before it replies, the handlers wait
+further, until the caller's next system call or fault.
+.Pp
 The
 .Ar target
 argument is a sealed capability usually retrieved with

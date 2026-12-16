@@ -349,7 +349,7 @@ ast_sig(struct thread *td, int tda)
 
 	/*
 	 * While TDP2_SIGHELD is set, issignal() skips caught signals, so that
-	 * no handler runs while the PC is in a switcher.
+	 * no handler runs while colocation_handler_must_wait() holds it back.
 	 */
 	if (hold)
 		td->td_pflags2 |= TDP2_SIGHELD;

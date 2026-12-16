@@ -71,12 +71,18 @@ syscallenter(struct thread *td)
 		thread_cow_update(td);
 #if __has_feature(capabilities)
 	/*
-	 * Stop holding back signals (see ast_sig()), so that they can interrupt
-	 * the syscall's sleeps, and send them again, so that ast_sig() decides
-	 * afresh after the syscall.
+	 * Stop holding back signals once colocation_handler_must_wait() allows
+	 * their handlers (see ast_sig()), so that they can interrupt the
+	 * syscall's sleeps.  While the hold applies, keep it: in the
+	 * covacate(2) of a thread whose own code is away, a held signal would
+	 * otherwise end the sleep at once, and the thread would wake again and
+	 * again until its code came back.  Either way, send TDA_SIG again, so
+	 * that ast_sig() decides afresh after the syscall, and so that a kill
+	 * or a stop can end the syscall's sleeps.
 	 */
 	if (__predict_false((td->td_pflags2 & TDP2_SIGHELD) != 0)) {
-		td->td_pflags2 &= ~TDP2_SIGHELD;
+		if (!colocation_handler_must_wait(td))
+			td->td_pflags2 &= ~TDP2_SIGHELD;
 		ast_sched(td, TDA_SIG);
 	}
 #endif

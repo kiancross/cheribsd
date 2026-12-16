@@ -2961,8 +2961,9 @@ CHERIBSDTEST(colocation_signal_while_hosted,
     "reaches its handler, which interrupts that code and runs as the process",
     .ct_child_func = colocation_signal_while_hosted_child,
     .ct_xfail_reason =
-	"The kernel runs the handler on the process's vacant home thread, not "
-	"where its code runs")
+	"Nothing yet sends a hosted process's code home when a signal arrives, "
+	"so the kernel holds the signal until that code makes a syscall, which "
+	"here it never does")
 {
 	run_colocated_children(2, "signal not delivered to hosted code");
 }
@@ -4380,8 +4381,9 @@ CHERIBSDTEST(colocation_signal_while_serving,
     "callee has replied",
     .ct_child_func = colocation_signal_while_serving_child,
     .ct_xfail_reason =
-	"The kernel runs the callee's handler on the callee's own thread while "
-	"the callee's code serves the cocall on another")
+	"Nothing tells the callee's thread to check for the signal again when "
+	"the callee replies without a syscall, so the callee waits on with the "
+	"signal pending")
 {
 	volatile int flag = 0;
 	time_t deadline;
@@ -4843,10 +4845,7 @@ signal_while_vacant_wait_for_sleep(pid_t caller)
 CHERIBSDTEST(colocation_signal_while_vacant,
     "Check that a caught signal to a caller waits while the caller's cocall "
     "waits for its reply, and that SIGTERM still ends the caller",
-    .ct_child_func = colocation_signal_while_vacant_child,
-    .ct_xfail_reason =
-	"The kernel runs the caller's handler while the caller's cocall waits, "
-	"on the callee's registers and stack")
+    .ct_child_func = colocation_signal_while_vacant_child)
 {
 	pid_t callee, caller;
 	int asleep, i, status;
