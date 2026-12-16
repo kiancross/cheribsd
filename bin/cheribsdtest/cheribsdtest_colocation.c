@@ -45,6 +45,7 @@
 #include <sys/queue.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <sys/user.h>
 #include <sys/wait.h>
 
@@ -3094,8 +3095,8 @@ CHERIBSDTEST(colocation_fault_while_hosted,
 	    "instruction");
 }
 
-static bool
-is_asleep_in(pid_t pid, const char *wmesg)
+static struct kinfo_proc
+kinfo_proc_of(pid_t pid)
 {
 	struct kinfo_proc kp;
 	size_t len;
@@ -3106,6 +3107,16 @@ is_asleep_in(pid_t pid, const char *wmesg)
 	/* Uses err(3), so that a coexec child can call this function. */
 	if (sysctl(mib, nitems(mib), &kp, &len, NULL, 0) != 0)
 		err(EX_OSERR, "sysctl");
+
+	return (kp);
+}
+
+static bool
+is_asleep_in(pid_t pid, const char *wmesg)
+{
+	struct kinfo_proc kp;
+
+	kp = kinfo_proc_of(pid);
 
 	/* The kernel cuts a longer wait message to WMESGLEN characters. */
 	return (strncmp(kp.ki_wmesg, wmesg, WMESGLEN) == 0);
@@ -4013,8 +4024,7 @@ signal_frame_holds_scb(const ucontext_t *uc)
 }
 
 static void
-signal_in_coaccept_handler(int sig __unused, siginfo_t *info __unused,
-    void *arg)
+signal_frame_handler(int sig __unused, siginfo_t *info __unused, void *arg)
 {
 
 	_exit(signal_frame_holds_scb(arg) ? EX_SOFTWARE : 0);
@@ -4026,7 +4036,7 @@ signal_in_coaccept_callee(void)
 	struct sigaction sa;
 
 	memset(&sa, 0, sizeof(sa));
-	sa.sa_sigaction = signal_in_coaccept_handler;
+	sa.sa_sigaction = signal_frame_handler;
 	sa.sa_flags = SA_SIGINFO;
 	sigemptyset(&sa.sa_mask);
 	if (sigaction(SIGUSR1, &sa, NULL) != 0)
@@ -4267,6 +4277,200 @@ CHERIBSDTEST(colocation_switcher_jump_sealed,
 	switcher_jump_test();
 }
 #endif /* __aarch64__ */
+
+/* Returns once process pid has sig pending, or once it has exited. */
+static void
+wait_for_pending_signal(pid_t pid, int sig)
+{
+	struct kinfo_proc kp;
+
+	for (;;) {
+		kp = kinfo_proc_of(pid);
+		if (sigismember(&kp.ki_siglist, sig) || kp.ki_stat == SZOMB)
+			return;
+
+		usleep(1000);
+	}
+}
+
+/*
+ * The user CPU time after which A receives SIGVTALRM.  It is several clock
+ * ticks, and A's code before its cocall runs for a tiny part of one, so the
+ * signal comes while A's cocall spins in the switcher.
+ *
+ * XXX: a caller that sleeps while it waits for a busy callee uses no user CPU
+ * time, so this timer would then never fire.  The alternative, ITIMER_REAL,
+ * works for a caller that sleeps, but can also fire before the cocall starts.
+ * So can this timer, rarely, if several clock ticks arrive at once.
+ * colocation_signal_in_cocall then passes without a cocall that waits.
+ */
+#define	BUSY_CALLEE_TIMER_USEC	10000
+
+/*
+ * Accepts the test process's cocall, which carries A's pid, and returns that
+ * pid.  B holds this cocall, and with it B's lock, until B next calls
+ * coaccept(), so a cocall from A waits until then.
+ */
+static pid_t
+busy_callee_accept(void)
+{
+	intcap_t buf = 0;
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	return ((pid_t)buf);
+}
+
+/* Replies to the test process, and then to every cocall from A. */
+static void __dead2
+busy_callee_serve(void)
+{
+	intcap_t buf = 0;
+
+	for (;;) {
+		if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+			err(EX_OSERR, "coaccept");
+	}
+}
+
+/* Returns A's target for B, once B holds the test process's cocall. */
+static void *
+busy_callee_target(const char *service)
+{
+	void *target;
+
+	target = child_wait_for_service(service);
+
+	/*
+	 * B's first syscall while it holds the test process's cocall leaves
+	 * the test process's thread asleep in covacate(2).
+	 */
+	while (!is_asleep_in(getppid(), "covacate"))
+		usleep(1000);
+
+	return (target);
+}
+
+static int
+busy_callee_cocall(void *target, void (*handler)(int, siginfo_t *, void *),
+    int sa_flags)
+{
+	struct itimerval timer;
+	struct sigaction sa;
+	intcap_t buf = 0;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = handler;
+	sa.sa_flags = SA_SIGINFO | sa_flags;
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGVTALRM, &sa, NULL) != 0)
+		err(EX_OSERR, "sigaction");
+
+	memset(&timer, 0, sizeof(timer));
+	timer.it_value.tv_usec = BUSY_CALLEE_TIMER_USEC;
+	if (setitimer(ITIMER_VIRTUAL, &timer, NULL) != 0)
+		err(EX_OSERR, "setitimer");
+
+	return (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)));
+}
+
+/*
+ * Starts B and A, and cocalls B with A's pid, which keeps B busy until B
+ * replies.  Fails the test unless A then exits with status 0.
+ */
+static void
+busy_callee_run(const char *service)
+{
+	void *target;
+	intcap_t buf;
+	pid_t callee, caller;
+	int status;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(service, callee);
+
+	caller = fork();
+	if (caller == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (caller == 0)
+		cheribsdtest_coexec_child();
+
+	buf = caller;
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	if (waitpid(caller, &status, 0) != caller)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "caller status 0x%x", status);
+}
+
+#define	COLOCATION_SIGNAL_IN_COCALL_SERVICE	"colocation_signal_in_cocall"
+
+static void __dead2
+signal_in_cocall_callee(void)
+{
+	/*
+	 * Stay busy until A's signal has come.  A's handler may not run while
+	 * A's cocall waits, so do not wait for the handler.
+	 */
+	wait_for_pending_signal(busy_callee_accept(), SIGVTALRM);
+	busy_callee_serve();
+}
+
+static void __dead2
+signal_in_cocall_caller(void)
+{
+	void *target;
+
+	target = busy_callee_target(COLOCATION_SIGNAL_IN_COCALL_SERVICE);
+
+	if (busy_callee_cocall(target, signal_frame_handler, 0) != 0)
+		err(EX_OSERR, "cocall");
+
+	/* If the handler has not run yet, it runs here, and ends A. */
+	for (;;)
+		pause();
+}
+
+static void
+colocation_signal_in_cocall_child(void)
+{
+	if (coregister_wins(COLOCATION_SIGNAL_IN_COCALL_SERVICE))
+		signal_in_cocall_callee();	/* callee B */
+
+	signal_in_cocall_caller();		/* caller A */
+}
+
+/*
+ * Two colocated processes share the test process P's vmspace: B is the callee
+ * and A is the caller.  P cocalls B first, and B holds P's cocall until A has a
+ * signal.  Meanwhile, A cocalls B, and the cocall waits for B's lock, which is
+ * when A's timer sends the signal.
+ *
+ * Property under test: whenever A's handler runs, its signal frame holds no
+ * unsealed capability to A's SCB.
+ */
+CHERIBSDTEST(colocation_signal_in_cocall,
+    "Check that the signal frame of a caller whose cocall waits for a busy "
+    "callee holds no unsealed capability to its SCB",
+    .ct_child_func = colocation_signal_in_cocall_child,
+    .ct_xfail_reason =
+	"The kernel runs the handler while the caller's PC is in the cocall "
+	"switcher, whose registers hold an unsealed capability to the caller's "
+	"SCB")
+{
+	busy_callee_run(COLOCATION_SIGNAL_IN_COCALL_SERVICE);
+	cheribsdtest_success();
+}
 
 #ifdef CHERIBSD_THREAD_TESTS
 /* How long a client's exit, or its cocall to an idle callee, may take. */
