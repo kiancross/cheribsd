@@ -1822,6 +1822,70 @@ CHERIBSDTEST(colocation_callee_exit_while_hosted,
 	}
 }
 
+#define	COLOCATION_COCALL_AFTER_CALLEE_EXIT_SERVICE \
+	"colocation_cocall_after_callee_exit"
+
+static void __dead2
+cocall_after_callee_exit_callee(void)
+{
+	intcap_t buf = 0;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_COCALL_AFTER_CALLEE_EXIT_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	for (;;) {
+		if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+			err(EX_OSERR, "coaccept");
+	}
+}
+
+CHERIBSDTEST(colocation_cocall_after_callee_exit,
+    "Check that a cocall to a callee that has exited fails with ENOLINK",
+    .ct_child_func = cocall_after_callee_exit_callee)
+{
+	void *target;
+	intcap_t buf = 0;
+	ssize_t received;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_COCALL_AFTER_CALLEE_EXIT_SERVICE,
+	    pid);
+
+	/*
+	 * A cocall through a target whose SCB is not mapped also fails with
+	 * ENOLINK, so check first that a cocall through this target succeeds.
+	 */
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	if (kill(pid, SIGKILL) != 0)
+		cheribsdtest_failure_err("kill");
+
+	/*
+	 * WNOWAIT leaves the callee a zombie, so its pid cannot be reused
+	 * before the atexit handler from wait_for_service() sends it SIGKILL.
+	 */
+	if (waitpid(pid, NULL, WNOWAIT) != pid)
+		cheribsdtest_failure_err("waitpid");
+
+	received = cocall(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	CHERIBSDTEST_VERIFY2(received == -1 && errno == ENOLINK,
+	    "cocall returned %zd with errno %d, expected ENOLINK", received,
+	    errno);
+
+	cheribsdtest_success();
+}
+
 CHERIBSDTEST(colocation_cocall_after_fork,
     "Check that a cocall to a target inherited across fork() fails with "
     "ENOLINK",
