@@ -5289,11 +5289,7 @@ colocation_kill_while_hosting_child(void)
 CHERIBSDTEST(colocation_kill_while_hosting,
     "Check that SIGTERM ends a caller while its callee's code runs on the "
     "caller's thread, and that the callee's code carries on",
-    .ct_child_func = colocation_kill_while_hosting_child,
-    .ct_xfail_reason =
-	"The kernel leaves every signal pending while another process's code "
-	"runs on the thread, so the SIGTERM waits until the callee's code "
-	"leaves the caller's thread")
+    .ct_child_func = colocation_kill_while_hosting_child)
 {
 	volatile int flag = 0;
 	time_t deadline;

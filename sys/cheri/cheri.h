@@ -201,6 +201,7 @@ struct trapframe;
 enum colocation_trap_kind {
 	COLOCATION_TRAP_SYSCALL,
 	COLOCATION_TRAP_FAULT,
+	COLOCATION_TRAP_SIGNAL,
 };
 
 void	colocation_cleanup(struct thread *td);

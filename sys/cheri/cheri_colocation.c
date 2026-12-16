@@ -566,15 +566,15 @@ colocation_send_pcb_state_home(struct thread *runnertd, struct thread *hometd)
 
 /*
  * Send the code of td's guest home, so that the syscall the guest is making, or
- * the instruction that faulted, runs on its home thread.  kind says which of
- * the two it is, and guestcap points to the guest's SCB.  The home thread waits
- * in covacate(2) for the guest's code, so swap the two threads' trapframes.
- * After the swap, the home thread's trapframe holds the guest's syscall or
- * fault, and td's trapframe holds the home thread's call to covacate(2).  The
- * home thread then wakes and runs the syscall or the faulting instruction, and
- * td enters covacate(2) to wait for its own process's code.  The guest's
- * syscall can be covacate(2) itself, which the switcher issues when the guest
- * makes its first coaccept().
+ * the instruction that faulted or that a signal interrupted, runs on its home
+ * thread.  kind says which it is, and guestcap points to the guest's SCB.  The
+ * home thread waits in covacate(2) for the guest's code, so swap the two
+ * threads' trapframes.  After the swap, the home thread's trapframe holds the
+ * guest's syscall or instruction, and td's trapframe holds the home thread's
+ * call to covacate(2).  The home thread then wakes and runs the syscall or the
+ * instruction, and td enters covacate(2) to wait for its own process's code.
+ * The guest's syscall can be covacate(2) itself, which the switcher issues when
+ * the guest makes its first coaccept().
  *
  * Return false, without swapping, if the home thread has exited (td's process
  * is then killed) or is not asleep in covacate(2).  In the second case, unless
@@ -675,10 +675,10 @@ colocation_vacate(struct thread *td,
 	/*
 	 * covacate(2) returns ERESTART, which moves hometd's PC back 4 bytes,
 	 * from just after the guest's syscall instruction onto it.  A fault's
-	 * PC is on the faulting instruction, so add 4 first, and hometd runs
-	 * the faulting instruction again.
+	 * PC is on the faulting instruction, and a signal's on the instruction
+	 * it interrupted, so add 4 first, and hometd runs that instruction.
 	 */
-	if (kind == COLOCATION_TRAP_FAULT) {
+	if (kind != COLOCATION_TRAP_SYSCALL) {
 #if   defined(__riscv)
 		hometd->td_frame->tf_sepc += 4;
 #elif defined(__aarch64__)
@@ -733,22 +733,25 @@ colocation_vacate(struct thread *td,
 #endif
 
 	/*
-	 * After a fault, no syscall follows, so restart td's call to
-	 * covacate(2): td makes the call when it returns to userspace.
+	 * After a fault or a signal, no syscall follows, so restart td's call
+	 * to covacate(2): td makes the call when it returns to userspace.
 	 */
-	if (kind == COLOCATION_TRAP_FAULT)
+	if (kind != COLOCATION_TRAP_SYSCALL)
 		cpu_set_syscall_retval(td, ERESTART);
 
 	return (true);
 }
 
 /*
- * Called on each syscall, from trap(), and on each fault of a guest's code,
- * from trapsignal().  A guest's syscall or fault on td's thread must be handled
- * on the guest's home thread, as the guest's process, so send the guest's code
- * home.  Return false if the home thread has exited (td's process is then
- * killed) or is not asleep in covacate(2), perhaps after a short sleep.  Also
- * return false, and kill td's process, if td's SCB cannot be read.
+ * Called on each syscall, from trap(), on each fault of a guest's code, from
+ * trapsignal(), and for each signal to td's process that needs no handler, from
+ * ast_sig().  A guest's syscall or fault on td's thread must be handled on the
+ * guest's home thread, as the guest's process, and a signal that ends or stops
+ * td must not take the guest's code with it, so send the guest's code home.
+ * Return false if the home thread has exited (td's process is then killed) or
+ * is not asleep in covacate(2), perhaps after a short sleep, and for a signal
+ * while td's PC is in a switcher.  Also return false, and kill td's process, if
+ * td's SCB cannot be read.
  */
 bool
 colocation_vacate_or_sleep(struct thread *td, enum colocation_trap_kind kind)
@@ -762,6 +765,14 @@ colocation_vacate_or_sleep(struct thread *td, enum colocation_trap_kind kind)
 		/* td hosts no guest. */
 		return (true);
 	}
+
+	/*
+	 * In a switcher, the registers belong partly to td's code and partly to
+	 * the guest's, so a signal waits until the PC has left it.
+	 */
+	if (kind == COLOCATION_TRAP_SIGNAL &&
+	    colocation_pc_in_switcher(td, td->td_frame))
+		return (false);
 
 	if (!colocation_vacate(td, guestcap, kind))
 		return (false);
@@ -1324,7 +1335,7 @@ kern_covacate(struct thread *td)
 	 * returning EINTR would then fail the syscall without running it.  This
 	 * is harmless for a read(2) that would have blocked and been
 	 * interrupted anyway, but wrong for getpid(2), which cannot fail with
-	 * EINTR.  After a fault, EINTR would skip the faulting instruction.
+	 * EINTR.  After a fault or a signal, EINTR would skip an instruction.
 	 * Always return ERESTART, however the sleep ended, so that the syscall
 	 * or the instruction runs.
 	 *

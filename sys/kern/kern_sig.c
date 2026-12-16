@@ -290,6 +290,33 @@ static const int sigproptbl[NSIG] = {
 
 static sigset_t fastblock_mask;
 
+#if __has_feature(capabilities)
+/*
+ * Return true if td has a signal pending that acts without a handler: one that
+ * is not masked, caught, or ignored.
+ */
+static bool
+sig_pending_without_handler(struct thread *td)
+{
+	struct proc *p;
+	struct sigacts *ps;
+	sigset_t pending;
+
+	p = td->td_proc;
+	ps = p->p_sigacts;
+	PROC_LOCK(p);
+	pending = td->td_sigqueue.sq_signals;
+	SIGSETOR(pending, p->p_sigqueue.sq_signals);
+	SIGSETNAND(pending, td->td_sigmask);
+	mtx_lock(&ps->ps_mtx);
+	SIGSETNAND(pending, ps->ps_sigcatch);
+	SIGSETNAND(pending, ps->ps_sigignore);
+	mtx_unlock(&ps->ps_mtx);
+	PROC_UNLOCK(p);
+	return (!SIGISEMPTY(pending));
+}
+#endif
+
 static void
 ast_sig(struct thread *td, int tda)
 {
@@ -335,13 +362,23 @@ ast_sig(struct thread *td, int tda)
 	hold = false;
 #if __has_feature(capabilities)
 	/*
-	 * Leave every signal pending while a guest runs on this thread,
-	 * kill and stop included.
+	 * A signal that needs no handler acts at once, even while a guest runs
+	 * on this thread, but ending or stopping the thread must not take the
+	 * guest's code with it, so first send that code home.  Until it has
+	 * been sent home, leave every signal pending, kill and stop included;
+	 * TDP2_SIGHELD brings this function back at the next clock tick.
 	 *
-	 * XXX: nothing yet sends the guest's code home first, so ending or
-	 * stopping the thread would take that code with it.
+	 * XXX: this covers only a signal that this thread takes.  If another
+	 * thread of the process exits, calls execve(2), or takes the kill or
+	 * the stop, ast_suspend() ends or stops this thread with the guest's
+	 * code still on it.  The alternative is to send that code home there
+	 * too, but an exit or an execve(2) would then have to wait until the
+	 * code has left.
 	 */
 	hometd = colocation_guest_home(td);
+	if (hometd != NULL && sig_pending_without_handler(td) &&
+	    colocation_vacate_or_sleep(td, COLOCATION_TRAP_SIGNAL))
+		hometd = NULL;
 	if (hometd != NULL) {
 		//printf("%s: bingo, td %p, hometd %p\n", __func__, td, hometd);
 		has_guest = true;
