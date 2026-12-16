@@ -5893,6 +5893,309 @@ CHERIBSDTEST(colocation_threaded_caller_exit_after_reply,
 
 #endif /* CHERIBSD_THREAD_TESTS */
 
+#define	COLOCATION_TWO_CALLEES_B_SERVICE	"colocation_two_callees_b"
+#define	COLOCATION_TWO_CALLEES_C_SERVICE	"colocation_two_callees_c"
+
+struct two_callees_bounds {
+	ptraddr_t	base;
+	size_t		length;
+};
+
+#define	TWO_CALLEES_CONTEXT_SLOTS	(sizeof(mcontext_t) / sizeof(void *))
+
+struct two_callees_handler_record {
+	atomic_bool			ran;
+	size_t				cap_count;
+	struct two_callees_bounds	caps[TWO_CALLEES_CONTEXT_SLOTS];
+};
+
+struct two_callees_reply {
+	struct two_callees_handler_record	*handler_record;
+	struct two_callees_bounds		 stack;
+	pid_t					 pid;
+};
+
+/*
+ * A signal handler cannot be given an argument of our own, so the handler
+ * writes here, and each reply carries a pointer to it.
+ */
+static struct two_callees_handler_record two_callees_handler_record;
+
+static struct two_callees_bounds
+two_callees_bounds_of(const void *cap)
+{
+	struct two_callees_bounds bounds;
+
+	bounds.base = cheri_getbase(cap);
+	bounds.length = cheri_getlen(cap);
+	return (bounds);
+}
+
+static void
+two_callees_handler(int sig __unused, siginfo_t *info __unused, void *arg)
+{
+	struct two_callees_handler_record *record;
+	const ucontext_t *uc = arg;
+	void * const *slots;
+	size_t i;
+
+	record = &two_callees_handler_record;
+
+	/*
+	 * Read the context as capability-sized slots, so that the scan finds
+	 * every tagged capability, whatever the architecture's register
+	 * layout.
+	 */
+	slots = (void * const *)&uc->uc_mcontext;
+	for (i = 0; i < TWO_CALLEES_CONTEXT_SLOTS; i++) {
+		if (cheri_gettag(slots[i]))
+			record->caps[record->cap_count++] =
+			    two_callees_bounds_of(slots[i]);
+	}
+	atomic_store(&record->ran, true);
+
+	/*
+	 * Returning would resume the interrupted frame on C's thread, and that
+	 * frame is B's if the test fails, so wait here until the test kills C.
+	 */
+	for (;;)
+		pause();
+}
+
+static void __dead2
+two_callees_callee(void)
+{
+	struct two_callees_reply reply;
+	struct sigaction sa;
+	intcap_t buf;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = two_callees_handler;
+	sa.sa_flags = SA_SIGINFO;
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGUSR1, &sa, NULL) != 0)
+		err(EX_OSERR, "sigaction");
+
+	memset(&reply, 0, sizeof(reply));
+	reply.handler_record = &two_callees_handler_record;
+	reply.stack = two_callees_bounds_of(cheri_getstack());
+
+	for (;;) {
+		if (coaccept(NULL, &reply, sizeof(reply), &buf,
+		    sizeof(buf)) < 0)
+			err(EX_OSERR, "coaccept");
+
+		/*
+		 * Any syscall would do.  It sends the callee's code home, and
+		 * the reply carries the pid it sees.
+		 */
+		reply.pid = getpid();
+	}
+}
+
+static void
+colocation_signal_after_two_callees_child(void)
+{
+	/* The test process starts C only once B has registered. */
+	if (coregister_wins(COLOCATION_TWO_CALLEES_B_SERVICE))
+		two_callees_callee();		/* callee B */
+
+	if (coregister(COLOCATION_TWO_CALLEES_C_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister C");
+	two_callees_callee();			/* callee C */
+}
+
+/* The callees that the test process has started, for its atexit handler. */
+static pid_t two_callees_pids[2];
+static int two_callees_pid_count;
+
+static void
+two_callees_kill_callees(void)
+{
+	kill_colocation_children(two_callees_pids, two_callees_pid_count, -1);
+}
+
+static void *
+two_callees_start_callee(const char *service, pid_t *calleep)
+{
+	void *target;
+	pid_t callee;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	two_callees_pids[two_callees_pid_count++] = callee;
+
+	/*
+	 * WNOWAIT leaves a callee that has exited a zombie, so that its pid
+	 * cannot be reused before the atexit handler sends it SIGKILL.
+	 */
+	while (colookup(service, &target) != 0) {
+		if (errno != ESRCH)
+			cheribsdtest_failure_err("colookup");
+
+		if (waitpid(callee, NULL, WNOHANG | WNOWAIT) != 0)
+			cheribsdtest_failure_errx("callee exited before it "
+			    "registered %s", service);
+
+		usleep(1000);
+	}
+
+	*calleep = callee;
+	return (target);
+}
+
+static bool
+two_callees_overlap(const struct two_callees_bounds *a,
+    const struct two_callees_bounds *b)
+{
+	return (a->base < b->base + b->length && b->base < a->base + a->length);
+}
+
+static void
+two_callees_check_context(const struct two_callees_handler_record *record,
+    const struct two_callees_bounds *b_stack)
+{
+	const struct two_callees_bounds *cap;
+	size_t i;
+
+	for (i = 0; i < record->cap_count; i++) {
+		cap = &record->caps[i];
+		if (two_callees_overlap(cap, b_stack))
+			cheribsdtest_failure_errx("C's signal context holds a "
+			    "capability with base %#lx and length %#zx, which "
+			    "overlaps B's stack, with base %#lx and length "
+			    "%#zx",
+			    cap->base, cap->length, b_stack->base,
+			    b_stack->length);
+	}
+}
+
+/* Calls the switcher directly, and retries without a syscall. */
+static void
+two_callees_cocall(void *code, void *data, void *target,
+    struct two_callees_reply *reply)
+{
+	intcap_t buf;
+
+	/*
+	 * cocall() retries after __usleep(), whose syscall would send A's code
+	 * home to TA before the call to C.  The call to B comes through here
+	 * too, so that it binds _cocall()'s PLT entry while A's code is at
+	 * home: binding it during the call to C can make a syscall.
+	 */
+	buf = 0;
+	while (_cocall(code, data, target, &buf, sizeof(buf), reply,
+	    sizeof(*reply)) < 0) {
+		if (errno != EAGAIN)
+			cheribsdtest_failure_err("_cocall");
+	}
+}
+
+/*
+ * B and C are callees and the test process A is their caller, with kernel
+ * threads TA, TB, and TC.  A calls B and then C, with no syscall in between,
+ * and each callee makes a syscall in its call.  A then signals C, whose code
+ * waits in coaccept().
+ *
+ *	A>B	=> {TA->B, (A)}
+ *	B@	|= {TB->B}
+ *	A<B	=> {TB->A}
+ *	A>C	=> {TB->C, (A)}
+ *	C@	|= {TC->C}
+ *	A<C	=> {TC->A}
+ *	A@	|= {TA->A}
+ *	SIGUSR1 to C
+ *
+ * Property under test: C's signal context holds no capability to B's stack.
+ */
+CHERIBSDTEST(colocation_signal_after_two_callees,
+    "Check that the signal context of a callee waiting in coaccept() holds "
+    "no capability to another callee's stack, after a caller has called "
+    "that callee and then this one, with no syscall in between",
+    .ct_child_func = colocation_signal_after_two_callees_child,
+    .ct_xfail_reason =
+	"A caller's syscalls can leave a callee's thread asleep in covacate(2) "
+	"on the trapframe of another callee's coaccept(), so the kernel gives "
+	"the handler that other callee's registers")
+{
+	struct two_callees_reply b_reply, c_reply;
+	struct two_callees_handler_record *record;
+	void *b_target, *c_target;
+	void *cocall_code;
+	void *cocall_data;
+	pid_t b, c, my_pid, observed_pid;
+	time_t deadline;
+
+	if (atexit(two_callees_kill_callees) != 0)
+		cheribsdtest_failure_err("atexit");
+
+	/*
+	 * cosetup() keeps the sealed pair in variables private to libsys, so
+	 * get a copy with the raw syscall.
+	 */
+	if (_cosetup(COSETUP_COCALL, &cocall_code, &cocall_data) != 0)
+		cheribsdtest_failure_err("_cosetup");
+
+	b_target = two_callees_start_callee(COLOCATION_TWO_CALLEES_B_SERVICE,
+	    &b);
+	c_target = two_callees_start_callee(COLOCATION_TWO_CALLEES_C_SERVICE,
+	    &c);
+
+	/*
+	 * Wait until each callee's thread sleeps in covacate(2), in its first
+	 * coaccept(), so that each callee's syscall below finds the callee's
+	 * own thread vacant, and sends the callee's code home at the first try.
+	 */
+	while (!is_asleep_in(b, "covacate") || !is_asleep_in(c, "covacate"))
+		usleep(1000);
+
+	my_pid = getpid();
+	memset(&b_reply, 0, sizeof(b_reply));
+	memset(&c_reply, 0, sizeof(c_reply));
+
+	two_callees_cocall(cocall_code, cocall_data, b_target, &b_reply);
+	two_callees_cocall(cocall_code, cocall_data, c_target, &c_reply);
+
+	/* A's first syscall after C's reply, while hosted on TC. */
+	observed_pid = getpid();
+
+	CHERIBSDTEST_VERIFY2(observed_pid == my_pid,
+	    "caller's syscall returned pid %d, expected %d", observed_pid,
+	    my_pid);
+	CHERIBSDTEST_VERIFY2(b_reply.pid == b,
+	    "B's syscall returned pid %d, expected %d", b_reply.pid, b);
+	CHERIBSDTEST_VERIFY2(c_reply.pid == c,
+	    "C's syscall returned pid %d, expected %d", c_reply.pid, c);
+
+	/*
+	 * Signal C only once TC sleeps in covacate(2) again, so that the signal
+	 * finds C waiting in coaccept().
+	 */
+	while (!is_asleep_in(c, "covacate"))
+		usleep(1000);
+
+	if (kill(c, SIGUSR1) != 0)
+		cheribsdtest_failure_err("kill");
+
+	record = c_reply.handler_record;
+	deadline = time(NULL) + 5;
+	while (!atomic_load(&record->ran)) {
+		if (time(NULL) >= deadline)
+			cheribsdtest_failure_errx(
+			    "C's handler did not run within 5 seconds");
+		usleep(1000);
+	}
+
+	two_callees_check_context(record, &b_reply.stack);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_REENTRANT_COACCEPT_SERVICE	"colocation_reentrant_coaccept"
 
 static volatile sig_atomic_t reentrant_coaccept_errno;
