@@ -5218,6 +5218,157 @@ CHERIBSDTEST(colocation_signal_after_hosting,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_KILL_WHILE_HOSTING_SERVICE	"colocation_kill_while_hosting"
+
+/* How long the test process waits for SIGTERM to end A, and then for B. */
+#define	KILL_WHILE_HOSTING_WAIT_SEC	5
+
+static void __dead2
+kill_while_hosting_callee(void)
+{
+	volatile int *flag;
+	intcap_t flagp;
+	intcap_t buf = 0;
+
+	/* The test process's cocall carries a pointer to its flag. */
+	if (coaccept(NULL, &buf, sizeof(buf), &flagp, sizeof(flagp)) < 0)
+		err(EX_OSERR, "coaccept");
+	flag = (volatile int *)flagp;
+
+	/* This coaccept() returns A's cocall, on A's thread. */
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/*
+	 * Run without a syscall, which would send B's code home, until the
+	 * test process sets the flag again, once A has ended.
+	 */
+	*flag = 1;
+	while (*flag == 1)
+		;
+	_exit(0);
+}
+
+static void __dead2
+kill_while_hosting_caller(void)
+{
+	intcap_t buf = 0;
+	void *target;
+
+	target = child_wait_for_service(COLOCATION_KILL_WHILE_HOSTING_SERVICE);
+
+	if (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "cocall");
+
+	errx(EX_SOFTWARE, "the cocall returned");
+}
+
+static void
+colocation_kill_while_hosting_child(void)
+{
+	if (coregister_wins(COLOCATION_KILL_WHILE_HOSTING_SERVICE))
+		kill_while_hosting_callee();	/* callee B */
+
+	kill_while_hosting_caller();		/* caller A */
+}
+
+/*
+ * Two colocated processes share the test process P's vmspace: B is the callee
+ * and A is the caller, with kernel threads TA and TB.  P cocalls B first, to
+ * give B a pointer to P's flag.  While B's code runs on TA without a syscall,
+ * P sends A SIGTERM, which A does not catch.  Once A has ended, P sets the
+ * flag, and B's code then ends B.
+ *
+ *	P>B
+ *	P<B
+ *	A>B	=> {TA->B, (A)}	SIGTERM to A
+ *
+ * Property under test: the SIGTERM ends A while B's code runs on TA, and B's
+ * code carries on.
+ */
+CHERIBSDTEST(colocation_kill_while_hosting,
+    "Check that SIGTERM ends a caller while its callee's code runs on the "
+    "caller's thread, and that the callee's code carries on",
+    .ct_child_func = colocation_kill_while_hosting_child,
+    .ct_xfail_reason =
+	"The kernel leaves every signal pending while another process's code "
+	"runs on the thread, so the SIGTERM waits until the callee's code "
+	"leaves the caller's thread")
+{
+	volatile int flag = 0;
+	time_t deadline;
+	void *target;
+	intcap_t buf;
+	pid_t callee, caller, waited;
+	int status;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_KILL_WHILE_HOSTING_SERVICE,
+	    callee);
+
+	buf = (intcap_t)&flag;
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	caller = fork();
+	if (caller == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (caller == 0)
+		cheribsdtest_coexec_child();
+
+	while (flag == 0)
+		usleep(1000);
+
+	if (kill(caller, SIGTERM) != 0)
+		cheribsdtest_failure_err("kill");
+
+	deadline = time(NULL) + KILL_WHILE_HOSTING_WAIT_SEC;
+	while ((waited = waitpid(caller, &status, WNOHANG)) == 0 &&
+	    time(NULL) < deadline)
+		usleep(1000);
+	if (waited == -1)
+		cheribsdtest_failure_err("waitpid");
+
+	/*
+	 * Let B's code end B.  If that code still runs on TA, its _exit(2)
+	 * first sends it home.
+	 */
+	flag = 2;
+
+	CHERIBSDTEST_VERIFY2(waited == caller,
+	    "SIGTERM did not end the caller within %d seconds",
+	    KILL_WHILE_HOSTING_WAIT_SEC);
+
+	CHERIBSDTEST_VERIFY2(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM,
+	    "caller status 0x%x", status);
+
+	/*
+	 * WNOWAIT leaves the callee a zombie, so its pid cannot be reused
+	 * before the atexit handler from wait_for_service() sends it SIGKILL.
+	 */
+	deadline = time(NULL) + KILL_WHILE_HOSTING_WAIT_SEC;
+	while ((waited = waitpid(callee, &status, WNOHANG | WNOWAIT)) == 0 &&
+	    time(NULL) < deadline)
+		usleep(1000);
+	if (waited == -1)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(waited == callee,
+	    "the callee did not end within %d seconds of the caller",
+	    KILL_WHILE_HOSTING_WAIT_SEC);
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "callee status 0x%x", status);
+
+	cheribsdtest_success();
+}
+
 #ifdef CHERIBSD_THREAD_TESTS
 /* How long a client's exit, or its cocall to an idle callee, may take. */
 #define	THREADED_CALLER_LIMIT_SEC	5
