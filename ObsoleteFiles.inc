@@ -51,6 +51,9 @@
 #   xargs -n1 | sort | uniq -d;
 # done
 
+# 20261216: cocall_slow_test removed
+OLD_FILES+=usr/tests/lib/libc/sys/cocall_slow_test
+
 # 20261030: dispatch(1) removed
 OLD_FILES+=usr/bin/dispatch
 OLD_FILES+=usr/share/man/man1/dispatch.1.gz
