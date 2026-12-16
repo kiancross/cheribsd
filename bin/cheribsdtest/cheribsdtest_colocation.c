@@ -4740,6 +4740,154 @@ CHERIBSDTEST(colocation_signal_interrupts_cocall,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_SIGNAL_AFTER_REPLY_SERVICE	"colocation_signal_after_reply"
+
+static volatile ptraddr_t signal_after_reply_handler_sp;
+
+static void
+signal_after_reply_handler(int sig __unused)
+{
+
+	signal_after_reply_handler_sp = cheri_getaddress(cheri_getstack());
+}
+
+static void __dead2
+signal_after_reply_callee(void)
+{
+	volatile int *flagp;
+	intcap_t buf = 0;
+
+	/* The test process's cocall carries a pointer to its flag. */
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+	flagp = (volatile int *)buf;
+
+	/* This coaccept() returns A's cocall, on A's thread. */
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/*
+	 * Tell the test process that B's code runs on A's thread.  Then wait
+	 * without a syscall, which would send B's code home, until the test
+	 * process has sent A its signal.  Then make one, which sends B's code
+	 * home, from where B then replies.
+	 */
+	*flagp = 1;
+	while (*flagp == 1)
+		;
+	(void)getpid();
+
+	for (;;) {
+		if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+			err(EX_OSERR, "coaccept");
+	}
+}
+
+static void __dead2
+signal_after_reply_caller(void)
+{
+	struct timespec ts;
+	void *stack;
+	intcap_t buf = 0;
+	void *target;
+
+	target = child_wait_for_service(COLOCATION_SIGNAL_AFTER_REPLY_SERVICE);
+
+	if (signal(SIGUSR1, signal_after_reply_handler) == SIG_ERR)
+		err(EX_OSERR, "signal");
+
+	if (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "cocall");
+
+	/* B replies from B's thread, so the sleep first sends A's code home. */
+	ts.tv_sec = 1;
+	ts.tv_nsec = 0;
+	(void)nanosleep(&ts, NULL);
+
+	if (signal_after_reply_handler_sp == 0)
+		errx(EX_SOFTWARE,
+		    "the handler did not run before the sleep ended");
+
+	stack = cheri_getstack();
+	if (signal_after_reply_handler_sp < cheri_getbase(stack) ||
+	    signal_after_reply_handler_sp >= cheri_getbase(stack) +
+	    cheri_getlen(stack))
+		errx(EX_SOFTWARE, "the handler ran on another stack");
+
+	exit(0);
+}
+
+static void
+colocation_signal_after_reply_child(void)
+{
+	if (coregister_wins(COLOCATION_SIGNAL_AFTER_REPLY_SERVICE))
+		signal_after_reply_callee();	/* callee B */
+
+	signal_after_reply_caller();		/* caller A */
+}
+
+/*
+ * Two colocated processes share the test process P's vmspace: B is the callee
+ * and A is the caller.  P sends A a signal while A's cocall runs B's code on
+ * A's thread.  B then makes a syscall, which sends B's code home, and replies
+ * from there.  A then sleeps.
+ *
+ * Property under test: A's handler runs before A's sleep ends, on A's own
+ * stack.
+ */
+CHERIBSDTEST(colocation_signal_after_reply,
+    "Check that a signal sent to a caller while its callee's code runs on the "
+    "caller's thread reaches its handler before the caller's next sleep ends, "
+    "on the caller's own stack",
+    .ct_child_func = colocation_signal_after_reply_child,
+    .ct_xfail_reason =
+	"Nothing tells the caller's thread to check for the held signal again "
+	"once the callee's code has left it, so the signal cannot end the "
+	"caller's sleep")
+{
+	volatile int flag = 0;
+	void *target;
+	intcap_t buf;
+	pid_t callee, caller;
+	int status;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_SIGNAL_AFTER_REPLY_SERVICE,
+	    callee);
+
+	buf = (intcap_t)&flag;
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	caller = fork();
+	if (caller == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (caller == 0)
+		cheribsdtest_coexec_child();
+
+	/* If A exits early, waitpid(2) below reports its status. */
+	while (flag == 0 && kinfo_proc_of(caller).ki_stat != SZOMB)
+		usleep(1000);
+
+	if (kill(caller, SIGUSR1) != 0)
+		cheribsdtest_failure_err("kill");
+	flag = 2;
+
+	if (waitpid(caller, &status, 0) != caller)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "caller status 0x%x", status);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_SIGNAL_WHILE_VACANT_SERVICE	"colocation_signal_while_vacant"
 
 /*
