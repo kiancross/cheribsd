@@ -335,9 +335,11 @@ ast_sig(struct thread *td, int tda)
 	hold = false;
 #if __has_feature(capabilities)
 	/*
-	 * Leave signals pending while a guest runs on this thread: the
-	 * thread holds the guest's registers, so this process's handler
-	 * would interrupt the guest's code.
+	 * Leave every signal pending while a guest runs on this thread,
+	 * kill and stop included.
+	 *
+	 * XXX: nothing yet sends the guest's code home first, so ending or
+	 * stopping the thread would take that code with it.
 	 */
 	hometd = colocation_guest_home(td);
 	if (hometd != NULL) {

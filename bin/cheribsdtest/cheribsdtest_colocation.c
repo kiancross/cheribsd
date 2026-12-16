@@ -4839,11 +4839,7 @@ CHERIBSDTEST(colocation_signal_after_reply,
     "Check that a signal sent to a caller while its callee's code runs on the "
     "caller's thread reaches its handler before the caller's next sleep ends, "
     "on the caller's own stack",
-    .ct_child_func = colocation_signal_after_reply_child,
-    .ct_xfail_reason =
-	"Nothing tells the caller's thread to check for the held signal again "
-	"once the callee's code has left it, so the signal cannot end the "
-	"caller's sleep")
+    .ct_child_func = colocation_signal_after_reply_child)
 {
 	volatile int flag = 0;
 	void *target;
@@ -5216,11 +5212,7 @@ CHERIBSDTEST(colocation_signal_after_hosting,
     "Check that a signal sent to a callee while its caller's code runs on the "
     "callee's thread reaches the callee's handler once that code has been "
     "sent home",
-    .ct_child_func = colocation_signal_after_hosting_child,
-    .ct_xfail_reason =
-	"Nothing tells the callee's thread to check for the held signal again "
-	"once the caller's code has left it, so the callee waits on with the "
-	"signal pending")
+    .ct_child_func = colocation_signal_after_hosting_child)
 {
 	signal_after_hosting_run(COLOCATION_SIGNAL_AFTER_HOSTING_SERVICE);
 	cheribsdtest_success();

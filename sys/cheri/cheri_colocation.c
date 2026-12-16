@@ -392,8 +392,8 @@ colocation_fetch_guest_cap(struct thread *td,
  *
  * XXX: a guest's home thread can exit while the guest's code runs on td,
  * because nothing yet sends that code home first.  Until something does, the
- * NULL lets ast_sig() deliver td's signals and trapsignal() send faults to
- * td's process.
+ * NULL lets ast_sig() act on td's signals that have no handler, and
+ * trapsignal() send faults to td's process.
  */
 struct thread *
 colocation_guest_home(struct thread *td)
@@ -916,6 +916,9 @@ colocation_switcher_onfault(struct thread *td, struct trapframe *trapframe,
  *    the switcher zeroes its capability to the SCB, so that a callee waiting
  *    for a cocall still gets its signals.
  *
+ *  - another process's code is on td.  td holds that code's registers, so the
+ *    handler would interrupt that code.
+ *
  *  - no code is on td, and td's own code is not waiting in coaccept().  That
  *    code is then in a cocall, which a signal cannot interrupt, or runs on
  *    another thread.  td's frame is not that code's, so the handler would
@@ -959,8 +962,11 @@ colocation_handler_must_wait(struct thread *td)
 	    ("%s: fuecap from %#lp failed\n", __func__, &tdcap->scb_guest_scb)))
 		return (false);
 
-	if (guestcap != NULL)
+	if (guestcap == tdcap)
 		return (false);
+
+	if (guestcap != NULL)
+		return (true);
 
 	/*
 	 * td's lock is open only while td's code waits in coaccept().
