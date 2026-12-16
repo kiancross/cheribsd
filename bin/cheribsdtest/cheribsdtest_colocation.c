@@ -4468,6 +4468,102 @@ CHERIBSDTEST(colocation_signal_in_cocall,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_SIGNAL_INTERRUPTS_COCALL_SERVICE			\
+	"colocation_signal_interrupts_cocall"
+
+/* How long B holds the test process's cocall while A's handlers do not run. */
+#define	SIGNAL_INTERRUPTS_COCALL_WAIT_SEC	5
+
+static volatile sig_atomic_t signal_interrupts_cocall_handled;
+
+static void __dead2
+signal_interrupts_cocall_callee(void)
+{
+	struct kinfo_proc kp;
+	time_t deadline;
+	pid_t caller;
+
+	/*
+	 * Stay busy until A's handler has run in both of A's cocalls, so that
+	 * each cocall waits until then.
+	 */
+	caller = busy_callee_accept();
+	deadline = time(NULL) + SIGNAL_INTERRUPTS_COCALL_WAIT_SEC;
+	while (time(NULL) < deadline) {
+		kp = kinfo_proc_of(caller);
+		if (kp.ki_rusage.ru_nsignals >= 2 || kp.ki_stat == SZOMB)
+			break;
+
+		usleep(1000);
+	}
+
+	busy_callee_serve();
+}
+
+static void
+signal_interrupts_cocall_handler(int sig __unused, siginfo_t *info __unused,
+    void *arg __unused)
+{
+
+	signal_interrupts_cocall_handled++;
+}
+
+static void __dead2
+signal_interrupts_cocall_caller(void)
+{
+	void *target;
+
+	target = busy_callee_target(
+	    COLOCATION_SIGNAL_INTERRUPTS_COCALL_SERVICE);
+
+	if (busy_callee_cocall(target, signal_interrupts_cocall_handler,
+	    0) != -1 || errno != EINTR)
+		errx(EX_SOFTWARE,
+		    "the cocall without SA_RESTART did not fail with EINTR");
+
+	if (busy_callee_cocall(target, signal_interrupts_cocall_handler,
+	    SA_RESTART) != 0)
+		err(EX_SOFTWARE, "the cocall with SA_RESTART failed");
+
+	if (signal_interrupts_cocall_handled != 2)
+		errx(EX_SOFTWARE, "the cocall with SA_RESTART returned "
+		    "before its handler ran");
+
+	_exit(0);
+}
+
+static void
+colocation_signal_interrupts_cocall_child(void)
+{
+	if (coregister_wins(COLOCATION_SIGNAL_INTERRUPTS_COCALL_SERVICE))
+		signal_interrupts_cocall_callee();	/* callee B */
+
+	signal_interrupts_cocall_caller();		/* caller A */
+}
+
+/*
+ * As in colocation_signal_in_cocall, A's timer sends A a signal while A's
+ * cocall waits for B's lock.  Here A cocalls B twice, and B holds P's cocall
+ * until A's handler has run twice.  A installs its handler without SA_RESTART
+ * for the first cocall, and with SA_RESTART for the second.
+ *
+ * Property under test: A's handler runs while each cocall waits.  The first
+ * cocall then fails with EINTR, and the second one carries on and returns B's
+ * reply.
+ */
+CHERIBSDTEST(colocation_signal_interrupts_cocall,
+    "Check that a signal interrupts a caller's cocall that waits for a busy "
+    "callee, and that the cocall then fails with EINTR, or carries on if the "
+    "handler has SA_RESTART",
+    .ct_child_func = colocation_signal_interrupts_cocall_child,
+    .ct_xfail_reason =
+	"The kernel holds the handler back for as long as the callee is busy, "
+	"so the handler cannot interrupt the cocall")
+{
+	busy_callee_run(COLOCATION_SIGNAL_INTERRUPTS_COCALL_SERVICE);
+	cheribsdtest_success();
+}
+
 #ifdef CHERIBSD_THREAD_TESTS
 /* How long a client's exit, or its cocall to an idle callee, may take. */
 #define	THREADED_CALLER_LIMIT_SEC	5
