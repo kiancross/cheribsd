@@ -1168,6 +1168,7 @@ int
 kern_cogetcallerpid(struct thread *td, pid_t * __capability pidp)
 {
 	struct switchercb * __capability callercap;
+	struct thread *callertd;
 	bool is_callee;
 	pid_t pid;
 	int error;
@@ -1176,7 +1177,20 @@ kern_cogetcallerpid(struct thread *td, pid_t * __capability pidp)
 	if (!is_callee)
 		return (ESRCH);
 
-	pid = colocation_scb_home_td(callercap)->td_proc->p_pid;
+	/*
+	 * Hold switcher_lock, so that the caller's thread cannot finish exiting
+	 * before its pid has been read.
+	 */
+	SWITCHER_LOCK();
+	callertd = colocation_scb_home_td(callercap);
+	if (callertd == NULL) {
+		SWITCHER_UNLOCK();
+		return (ESRCH);
+	}
+
+	pid = callertd->td_proc->p_pid;
+	SWITCHER_UNLOCK();
+
 	error = copyout(&pid, pidp, sizeof(pid));
 
 	return (error);

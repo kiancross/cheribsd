@@ -3240,11 +3240,7 @@ colocation_cogetcallerpid_after_caller_exit_child(void)
 CHERIBSDTEST(colocation_cogetcallerpid_after_caller_exit,
     "Check that a callee's cogetcallerpid() fails with ESRCH once its caller "
     "has exited",
-    .ct_child_func = colocation_cogetcallerpid_after_caller_exit_child,
-    .ct_check_skip = skip_known_panic,
-    .ct_xfail_reason =
-	"Once the caller's thread has exited, cogetcallerpid(2) dereferences "
-	"a NULL thread pointer, which panics the kernel")
+    .ct_child_func = colocation_cogetcallerpid_after_caller_exit_child)
 {
 	struct cogetcallerpid_after_caller_exit_shared shared = {
 		.pid_before_exit = 0,
