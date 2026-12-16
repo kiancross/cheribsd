@@ -29,7 +29,7 @@
 .\"
 .\" $FreeBSD$
 .\"
-.Dd April 30, 2020
+.Dd December 16, 2026
 .Dt COACCEPT 2
 .Os
 .Sh NAME
@@ -41,8 +41,6 @@
 .In unistd.h
 .Ft ssize_t
 .Fn coaccept "void * __capability * __capability cookiep" "const void * __capability outbuf" "size_t outlen" "void * __capability inbuf" "size_t inlen"
-.Ft ssize_t
-.Fn coaccept_slow "void * __capability * __capability cookiep" "const void * __capability outbuf" "size_t outlen" "void * __capability inbuf" "size_t inlen"
 .Sh DESCRIPTION
 The
 .Fn coaccept
@@ -58,9 +56,6 @@ bytes pointed to by
 .Fa outbuf
 will be copied back to the caller.
 Any capabilities copied will have their tag bits preserved.
-The
-.Fn coaccept_slow 2
-provides the same semantics, but implemented as a traditional system call.
 .Pp
 If
 .Ar cookiep
@@ -75,7 +70,9 @@ and
 .Fa inlen
 values must be 8-byte aligned.
 .Pp
-Before calling those functions for the first time, one must call
+Before calling
+.Fn coaccept
+for the first time, one must call
 .Xr cosetup 2
 with
 .Dv COSETUP_COACCEPT
@@ -140,7 +137,7 @@ system call first appeared in
 .Tn CheriBSD .
 .Sh AUTHORS
 .An -nosplit
-These functions were created by
+This function was created by
 .An Edward Tomasz Napierala Aq Mt trasz@FreeBSD.org
 at the University of Cambridge Computer Laboratory under DARPA/AFRL contract
 (FA8750-10-C-0237) ("CTSRD"), as part of the DARPA CRASH research programme.

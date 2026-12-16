@@ -29,7 +29,7 @@
 .\"
 .\" $FreeBSD$
 .\"
-.Dd July 2, 2022
+.Dd December 16, 2026
 .Dt COCALL 2
 .Os
 .Sh NAME
@@ -41,8 +41,6 @@
 .In unistd.h
 .Ft ssize_t
 .Fn cocall "void * __capability target" "const void * __capability outbuf" "size_t outlen" "void * __capability inbuf" "size_t inlen"
-.Ft ssize_t
-.Fn cocall_slow "void * __capability target" "const void * __capability outbuf" "size_t outlen" "void * __capability inbuf" "size_t inlen"
 .Sh DESCRIPTION
 The
 .Fn cocall
@@ -66,16 +64,6 @@ will spin retrying.
 If you are observing this, it usually means the service should keep
 separate threads - and thus separate targets - for each caller.
 .Pp
-.Fn cocall 2
-attempts to use the switcher-based
-.Fn _cocall 2
-fast path first, transparently falling back to
-.Fn cocall_slow 2
-if required.
-.Fn cocall_slow 2
-can be used to force the slow syscall path; it provides
-the same semantic otherwise.
-.Pp
 The
 .Ar target
 argument is a sealed capability usually retrieved with
@@ -88,7 +76,9 @@ and
 .Fa inlen
 values must be 8-byte aligned.
 .Pp
-Before calling those functions for the first time, one must call
+Before calling
+.Fn cocall
+for the first time, one must call
 .Xr cosetup 2
 with
 .Dv COSETUP_COCALL
@@ -111,12 +101,6 @@ The callee has not called
 yet.
 .It Bq Er ENOLINK
 The callee is no longer available, usually because it exited.
-.It Bq Er EPROTOTYPE
-Used
-.Fn cocall 2
-against a callee waiting on
-.Fn coaccept_slow 2 ,
-or vice versa.
 .It Bq Er EINVAL
 The
 .Fa target
@@ -169,7 +153,7 @@ system call first appeared in
 .Tn CheriBSD .
 .Sh AUTHORS
 .An -nosplit
-These functions were created by
+This function was created by
 .An Edward Tomasz Napierala Aq Mt trasz@FreeBSD.org
 at the University of Cambridge Computer Laboratory under DARPA/AFRL contract
 (FA8750-10-C-0237) ("CTSRD"), as part of the DARPA CRASH research programme.

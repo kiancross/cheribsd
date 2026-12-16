@@ -634,15 +634,6 @@ ssize_t	 _cocall(void * __capability, void * __capability,
 int	 _cosetup(int, void * __capability *, void * __capability *);
 
 /*
- * Kernel-based replacement for cocall(2) and coaccept(2) usually
- * provided by the switcher; intended for testing purposes.
- */
-ssize_t	 coaccept_slow(void * __capability * __capability,
-	    const void * __capability, size_t, void * __capability, size_t);
-ssize_t	 cocall_slow(void * __capability,
-	    const void * __capability, size_t, void * __capability, size_t);
-
-/*
  * File descriptor over sealed capabilities.
  */
 int	 capfromfd(void * __capability *capp, int fd);

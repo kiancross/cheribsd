@@ -51,6 +51,10 @@
 #   xargs -n1 | sort | uniq -d;
 # done
 
+# 20261216: cocall_slow(2) and coaccept_slow(2) removed
+OLD_FILES+=usr/share/man/man2/coaccept_slow.2.gz
+OLD_FILES+=usr/share/man/man2/cocall_slow.2.gz
+
 # 20261216: cocall_slow_test removed
 OLD_FILES+=usr/tests/lib/libc/sys/cocall_slow_test
 

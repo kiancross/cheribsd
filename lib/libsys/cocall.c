@@ -69,37 +69,9 @@ cocall(void * __capability target,
 
 		switch (errno) {
 		case EAGAIN:
-			/*
-			 * So, originally this part looked like this:
-			 */
-#if 0
-			/*
-			 * EAGAIN means the caller hasn't entered coaccept(2)
-			 * yet.  We will need to enter anyhow, if only to wait,
-			 * so why not just retry the whole thing.
-			 */
-			error = cocall_slow(target, outbuf, outlen, inbuf, inlen);
-			break;
-#endif
-			/*
-			 * BUT: Suppose we got EAGAIN from _cocall(2);
-			 * if we fall back to cocall_slow(2) we will block
-			 * there, and if the callee calls _coaccept(2),
-			 * there is no code path to wake us up.  If the callee
-			 * chooses cocall_slow(2) instead, then we will receive
-			 * an EPROTOTYPE, handled below.
-			 */
+			/* The callee has not called coaccept() yet. */
 			__usleep(1000);
 			continue;
-
-		case EPROTOTYPE:
-			/*
-			 * EPROTOTYPE means the callee is waiting on
-			 * coaccept_slow(2), not _coaccept(2).  It's a syscall,
-			 * so it's slow anyway; this whole switch is the slow
-			 * path.
-			 */
-			return (cocall_slow(target, outbuf, outlen, inbuf, inlen));
 
 		default:
 			return (received);
