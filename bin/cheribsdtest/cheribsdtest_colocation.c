@@ -132,7 +132,7 @@ CHERIBSDTEST(colocation_coexec_child,
 }
 
 /*
- * colocation_coaccept_slow - test runner, forks and
+ * colocation_coaccept - test runner, forks and
  * coexecs a child, and then spins waiting for the child to register
  * a service. Once it has done so, it cocall's into the service.
  * The child registers a service and calls coaccept, does some
@@ -140,7 +140,7 @@ CHERIBSDTEST(colocation_coexec_child,
  * Both send their own pid and validate what they recieve.
  */
 static void
-coaccept_slow_cf(void)
+coaccept_cf(void)
 {
 	pid_t caller_pid, parent_pid;
 	/*
@@ -165,7 +165,7 @@ coaccept_slow_cf(void)
 	if (error != 0)
 		err(EX_OSERR, "coregister");
 
-	error = coaccept_slow(NULL, &my_pid, sizeof(my_pid), &recvd_pid, sizeof(recvd_pid));
+	error = coaccept(NULL, &my_pid, sizeof(my_pid), &recvd_pid, sizeof(recvd_pid));
 	if (error < 0)
 		err(EX_OSERR, "coaccept");
 
@@ -184,15 +184,15 @@ coaccept_slow_cf(void)
 	 * Return from cocall.  Should never return as there won't be
 	 * another cocall.
 	 */
-	error = coaccept_slow(NULL, &my_pid, sizeof(my_pid), &recvd_pid, sizeof(recvd_pid));
+	error = coaccept(NULL, &my_pid, sizeof(my_pid), &recvd_pid, sizeof(recvd_pid));
 	if (error < 0)
 		err(EX_OSERR, "coaccept");
 	err(EX_SOFTWARE, "Second coaccept returned.");
 }
 
-CHERIBSDTEST(colocation_coaccept_slow,
+CHERIBSDTEST(colocation_coaccept,
     "Configure the child to coaccept and handle one cocall",
-    .ct_child_func = coaccept_slow_cf)
+    .ct_child_func = coaccept_cf)
 {
 	pid_t fork_pid;
 	/*
@@ -237,16 +237,8 @@ CHERIBSDTEST(colocation_coaccept_slow,
 		if (error != 0)
 			cheribsdtest_failure_err("colookup");
 
-		/*
-		 * There's potential race between a successful colookup
-		 * following the child's coregister and the child entering
-		 * coaccept so we loop if we lose the race.
-		 *
-		 * XXX: set a timeout?
-		 */
-		while ((error = cocall_slow(target, &my_pid, sizeof(my_pid),
-		    &recvd_pid, sizeof(recvd_pid))) < 0 && errno == EAGAIN)
-			;
+		error = cocall(target, &my_pid, sizeof(my_pid), &recvd_pid,
+		    sizeof(recvd_pid));
 		if (error < 0)
 			cheribsdtest_failure_err("cocall");
 
