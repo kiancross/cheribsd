@@ -1410,10 +1410,7 @@ scb_perms_check(const char *source, const void *cap)
 
 CHERIBSDTEST(colocation_scb_perms,
     "Check that the capabilities to an SCB that _cosetup() and "
-    "coregister(2) return have no permissions beyond those of user data",
-    .ct_xfail_reason =
-	"The kernel derives both capabilities from the capability to the "
-	"SCB's mapping, which has the SW_VMEM permission")
+    "coregister(2) return have no permissions beyond those of user data")
 {
 	void *code;
 	void *data;

@@ -863,7 +863,7 @@ setup_scb(struct thread *td)
 	}
 
 #ifdef __CHERI_PURE_CAPABILITY__
-	td->td_scb = (void *)addr;
+	td->td_scb = cheri_andperm((void *)addr, CHERI_CAP_USER_DATA_PERMS);
 #else
 	td->td_scb = cheri_capability_build_user_data(CHERI_CAP_USER_DATA_PERMS,
 	    addr, PAGE_SIZE, 0);
