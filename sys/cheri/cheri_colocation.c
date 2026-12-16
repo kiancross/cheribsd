@@ -265,9 +265,16 @@ colocation_sucap(void * __capability addr, const void * __capability value)
 	KASSERT(error == 0, ("%s: sucap to %#lp failed", __func__, addr));
 }
 
+/*
+ * Set *callercapp to a capability to the SCB of the caller whose cocall td is
+ * serving, and return true.  Return false if td is not serving a cocall.
+ */
 static bool
-colocation_fetch_caller_scb(struct thread *td, struct switchercb *scbp)
+colocation_fetch_caller_cap(struct thread *td,
+    struct switchercb * __capability *callercapp)
 {
+	struct switchercb scb;
+
 	if (td->td_scb == NULL) {
 		/*
 		 * We've never called cosetup(2).
@@ -276,21 +283,33 @@ colocation_fetch_caller_scb(struct thread *td, struct switchercb *scbp)
 		return (false);
 	}
 
-	colocation_copyin_scb(td->td_scb, scbp);
+	colocation_copyin_scb(td->td_scb, &scb);
 
-	if (cheri_gettag(scbp->scb_caller_scb) == 0 ||
-	    cheri_getlen(scbp->scb_caller_scb) == 0) {
+	if (cheri_gettag(scb.scb_caller_scb) == 0 ||
+	    cheri_getlen(scb.scb_caller_scb) == 0) {
 		/*
 		 * Not in cocall.
 		 */
 		COLOCATION_DEBUG("not in cocall (caller_scb %#lp tag %d, len %zd)",
-		   scbp->scb_caller_scb,
-		   cheri_gettag(scbp->scb_caller_scb),
-		   cheri_getlen(scbp->scb_caller_scb));
+		   scb.scb_caller_scb,
+		   cheri_gettag(scb.scb_caller_scb),
+		   cheri_getlen(scb.scb_caller_scb));
 		return (false);
 	}
 
-	colocation_copyin_scb(scbp->scb_caller_scb, scbp);
+	*callercapp = scb.scb_caller_scb;
+	return (true);
+}
+
+static bool
+colocation_fetch_caller_scb(struct thread *td, struct switchercb *scbp)
+{
+	struct switchercb * __capability callercap;
+
+	if (!colocation_fetch_caller_cap(td, &callercap))
+		return (false);
+
+	colocation_copyin_scb(callercap, scbp);
 
 	return (true);
 }
@@ -1148,16 +1167,16 @@ sys_cogetcallerpid(struct thread *td, struct cogetcallerpid_args *uap)
 int
 kern_cogetcallerpid(struct thread *td, pid_t * __capability pidp)
 {
-	struct switchercb scb;
+	struct switchercb * __capability callercap;
 	bool is_callee;
 	pid_t pid;
 	int error;
 
-	is_callee = colocation_fetch_caller_scb(td, &scb);
+	is_callee = colocation_fetch_caller_cap(td, &callercap);
 	if (!is_callee)
 		return (ESRCH);
 
-	pid = scb.scb_home_td->td_proc->p_pid;
+	pid = colocation_scb_home_td(callercap)->td_proc->p_pid;
 	error = copyout(&pid, pidp, sizeof(pid));
 
 	return (error);
