@@ -42,8 +42,11 @@
 #include <machine/switcher.h>
 
 /*
- * Register usage: we save and restore csp and cra.  The rest gets zeroed;
- * the libc wrappers are responsible for saving and restoring the context.
+ * Register usage: SWITCHER_SAVE saves the caller's context in the caller's
+ * control block, SWITCHER_RESTORE loads the callee's context, and
+ * SWITCHER_RETURN zeroes every other general-purpose and FP register but
+ * x0, which holds the return value.  So _cocall() in libsys saves only the
+ * registers that blrs overwrites, c29 and c30.
  *
  * The switchercb is pointed to by c29 (caller) and, later on, c8 (callee).
  */

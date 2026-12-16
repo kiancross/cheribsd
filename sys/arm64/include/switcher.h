@@ -259,8 +259,8 @@ SWITCHER_LABEL(\end_label)
 /*
  * Zero every register that could leak another process's values, or rtld's
  * values to compartment code, and return.  Leave x0, which holds the return
- * value, and x19-x28, x30, and csp, which have already been set to the values
- * of the code we return to.
+ * value, and x19-x28, x30, csp, q8-q15, FPCR, and FPSR, which have already
+ * been set to the values of the code we return to.
  */
 	.macro	SWITCHER_RETURN
 	mov	x1, 0
@@ -282,6 +282,39 @@ SWITCHER_LABEL(\end_label)
 	mov	x17, 0
 	mov	x18, 0
 	mov	x29, 0
+
+	/*
+	 * The kernel is built with -mgeneral-regs-only, so that its compiled
+	 * code leaves the user's FP and SIMD registers alone, and the assembler
+	 * then rejects fmov.  The switchers run in userspace, so allow it here.
+	 * A write to dN zeroes all of vN.
+	 */
+	.arch_extension fp
+	fmov	d0, xzr
+	fmov	d1, xzr
+	fmov	d2, xzr
+	fmov	d3, xzr
+	fmov	d4, xzr
+	fmov	d5, xzr
+	fmov	d6, xzr
+	fmov	d7, xzr
+	fmov	d16, xzr
+	fmov	d17, xzr
+	fmov	d18, xzr
+	fmov	d19, xzr
+	fmov	d20, xzr
+	fmov	d21, xzr
+	fmov	d22, xzr
+	fmov	d23, xzr
+	fmov	d24, xzr
+	fmov	d25, xzr
+	fmov	d26, xzr
+	fmov	d27, xzr
+	fmov	d28, xzr
+	fmov	d29, xzr
+	fmov	d30, xzr
+	fmov	d31, xzr
+	.arch_extension nofp
 
 	/*
 	 * Under c18n's purecap ABI, the return address is in compartment

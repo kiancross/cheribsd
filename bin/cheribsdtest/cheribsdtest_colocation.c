@@ -7221,10 +7221,7 @@ colocation_q0_q7_q16_q31_hidden_callee(void)
 CHERIBSDTEST(colocation_q0_q7_q16_q31_hidden,
     "Check that neither side of a cocall can read the other's q0-q7 and "
     "q16-q31",
-    .ct_child_func = colocation_q0_q7_q16_q31_hidden_callee,
-    .ct_xfail_reason =
-	"The switchers return to each side with q0-q7 and q16-q31 as the other "
-	"side left them")
+    .ct_child_func = colocation_q0_q7_q16_q31_hidden_callee)
 {
 	void *target;
 	void *cocall_code;
