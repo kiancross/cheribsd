@@ -5038,6 +5038,194 @@ CHERIBSDTEST(colocation_signal_while_vacant,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_SIGNAL_AFTER_HOSTING_SERVICE				\
+	"colocation_signal_after_hosting"
+
+/* How long the test process waits for B's handler once A has exited. */
+#define	SIGNAL_AFTER_HOSTING_WAIT_SEC	5
+
+static void
+signal_after_hosting_handler(int sig __unused)
+{
+
+	_exit(0);
+}
+
+/*
+ * Serves the test process's cocall and then A's, and waits in coaccept() for
+ * B's SIGUSR1 handler to end B.
+ */
+static void __dead2
+signal_after_hosting_serve(void)
+{
+	intcap_t flagp;
+	intcap_t buf = 0;
+
+	/* The test process's cocall carries a pointer to its flag. */
+	if (coaccept(NULL, &buf, sizeof(buf), &flagp, sizeof(flagp)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/* This coaccept() returns A's cocall, on A's thread. */
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/*
+	 * Any syscall would do.  It sends B's code home to B's thread, from
+	 * where B replies.
+	 */
+	(void)getpid();
+
+	/* B's handler ends B while B waits here for its next cocall. */
+	if (coaccept(NULL, &flagp, sizeof(flagp), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "coaccept returned");
+}
+
+static void __dead2
+signal_after_hosting_callee(void)
+{
+	if (signal(SIGUSR1, signal_after_hosting_handler) == SIG_ERR)
+		err(EX_OSERR, "signal");
+
+	signal_after_hosting_serve();
+}
+
+static void __dead2
+signal_after_hosting_caller(void)
+{
+	volatile int *flag;
+	intcap_t buf = 0;
+	void *target;
+
+	target = child_wait_for_service(
+	    COLOCATION_SIGNAL_AFTER_HOSTING_SERVICE);
+
+	/* B replies with a pointer to the test process's flag. */
+	if (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "cocall");
+	flag = (volatile int *)buf;
+
+	/*
+	 * Tell the test process that A's code runs on B's thread.  Then wait
+	 * without a syscall, which would send A's code home, until the test
+	 * process has sent B its signal.  Then make one, which sends A's code
+	 * home before it ends A.
+	 */
+	*flag = 1;
+	while (*flag == 1)
+		;
+	_exit(0);
+}
+
+static void
+colocation_signal_after_hosting_child(void)
+{
+	if (coregister_wins(COLOCATION_SIGNAL_AFTER_HOSTING_SERVICE))
+		signal_after_hosting_callee();	/* callee B */
+
+	signal_after_hosting_caller();		/* caller A */
+}
+
+/*
+ * Starts B, gives it a pointer to the flag, and starts A.  Once A's code sets
+ * the flag, from B's thread, sends B SIGUSR1 and sets the flag again.  Fails
+ * the test unless A exits with status 0 and B's handler then ends B with
+ * status 0.
+ */
+static void
+signal_after_hosting_run(const char *service)
+{
+	volatile int flag = 0;
+	time_t deadline;
+	void *target;
+	intcap_t buf;
+	pid_t callee, caller, waited;
+	int status;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(service, callee);
+
+	buf = (intcap_t)&flag;
+	cocall_or_fail(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	caller = fork();
+	if (caller == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (caller == 0)
+		cheribsdtest_coexec_child();
+
+	/* If A exits early, waitpid(2) below reports its status. */
+	while (flag == 0 && kinfo_proc_of(caller).ki_stat != SZOMB)
+		usleep(1000);
+
+	if (kill(callee, SIGUSR1) != 0)
+		cheribsdtest_failure_err("kill");
+	flag = 2;
+
+	if (waitpid(caller, &status, 0) != caller)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "caller status 0x%x", status);
+
+	/*
+	 * WNOWAIT leaves the callee a zombie, so its pid cannot be reused
+	 * before the atexit handler from wait_for_service() sends it SIGKILL.
+	 */
+	deadline = time(NULL) + SIGNAL_AFTER_HOSTING_WAIT_SEC;
+	while ((waited = waitpid(callee, &status, WNOHANG | WNOWAIT)) == 0 &&
+	    time(NULL) < deadline)
+		usleep(1000);
+	if (waited == -1)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(waited == callee,
+	    "the callee's handler did not run within %d seconds",
+	    SIGNAL_AFTER_HOSTING_WAIT_SEC);
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "callee status 0x%x", status);
+}
+
+/*
+ * Two colocated processes share the test process P's vmspace: B is the callee
+ * and A is the caller, with kernel threads TA and TB.  P cocalls B first, to
+ * give B a pointer to P's flag, which B passes on to A in its reply.  B's code
+ * makes a syscall on TA, which sends it home, and B replies to A from TB.  P
+ * sends B a signal while A's code runs on TB.  P then sets the flag again, and
+ * A makes a syscall, which sends A's code home.
+ *
+ *	P>B
+ *	P<B
+ *	A>B	=> {TA->B, (A)}
+ *	B@	=> {(A)}
+ *	A<B	=> {TB->A}	SIGUSR1 to B
+ *	A@	=> {}
+ *
+ * Property under test: B's handler runs once A's code has left TB.
+ */
+CHERIBSDTEST(colocation_signal_after_hosting,
+    "Check that a signal sent to a callee while its caller's code runs on the "
+    "callee's thread reaches the callee's handler once that code has been "
+    "sent home",
+    .ct_child_func = colocation_signal_after_hosting_child,
+    .ct_xfail_reason =
+	"Nothing tells the callee's thread to check for the held signal again "
+	"once the caller's code has left it, so the callee waits on with the "
+	"signal pending")
+{
+	signal_after_hosting_run(COLOCATION_SIGNAL_AFTER_HOSTING_SERVICE);
+	cheribsdtest_success();
+}
+
 #ifdef CHERIBSD_THREAD_TESTS
 /* How long a client's exit, or its cocall to an idle callee, may take. */
 #define	THREADED_CALLER_LIMIT_SEC	5
