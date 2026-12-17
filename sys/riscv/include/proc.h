@@ -81,16 +81,6 @@ struct switchercb {
 	/*
 	 * XXX
 	 */
-	const void * __capability		scb_outbuf;
-
-	/*
-	 * XXX
-	 */
-	size_t					scb_outlen;
-
-	/*
-	 * XXX
-	 */
 	void * __capability			scb_inbuf;
 
 	/*

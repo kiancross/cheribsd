@@ -64,8 +64,6 @@ SIGCODE(switcher_cocall)
 	/*
 	 * Save the data transfer args.
 	 */
-	csc	ca3, SCB_OUTBUF(caller)
-	csd	a4, SCB_OUTLEN(caller)
 	csc	ca5, SCB_INBUF(caller)
 	csd	a6, SCB_INLEN(caller)
 

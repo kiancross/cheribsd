@@ -95,8 +95,6 @@ SIGCODE(switcher_cocall)
 	/*
 	 * Save the data transfer args.
 	 */
-	str	c3, SCB_OUTBUF(c29)
-	str	x4, SCB_OUTLEN(c29)
 	str	c5, SCB_INBUF(c29)
 	str	x6, SCB_INLEN(c29)
 

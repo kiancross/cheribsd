@@ -77,8 +77,6 @@ SIGCODE(switcher_coaccept)
 	/*
 	 * Save the data transfer args.
 	 */
-	csc	ca3, SCB_OUTBUF(callee)
-	csd	a4, SCB_OUTLEN(callee)
 	csc	ca5, SCB_INBUF(callee)
 	csd	a6, SCB_INLEN(callee)
 
