@@ -95,6 +95,11 @@ SWITCHER_ENTRY(switcher_coaccept)
 
 .Lhave_caller:
 	/*
+	 * Copy the callee's output buffer into the caller's input buffer.
+	 */
+	SWITCHER_COPY c8, c3, x4, x14
+
+	/*
 	 * If scb_borrower_td in the caller's scb is NULL, then
 	 * the current thread is the callee thread and is going
 	 * to borrow the caller thread.  Set scb_borrower_td in
@@ -111,11 +116,6 @@ SWITCHER_ENTRY(switcher_coaccept)
 4:
 	str	xzr, SCB_BORROWER_TD(c8)
 5:
-
-	/*
-	 * Copy the callee's output buffer into the caller's input buffer.
-	 */
-	SWITCHER_COPY c8, c3, x4, x14
 
 	/*
 	 * Restore the caller's context.

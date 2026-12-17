@@ -92,6 +92,22 @@ SWITCHER_ENTRY(switcher_cocall)
 	cbnz	w11, .Ltake_lock
 
 	/*
+	 * Put the caller cookie (caller's data capability with the tag
+	 * stripped off) where the callee wants it.
+	 */
+	ldr	c13, SCB_COOKIEP(c8)
+	cbz	x13, .Lcookie_done
+	clrtag	c1, c1
+	str	c1, [c13]
+.Lcookie_done:
+
+	/*
+	 * Copy the caller's output buffer into the callee's input buffer.
+	 */
+	SWITCHER_COPY c8, c3, x4, x14, switcher_cocall_copy_start, \
+	    switcher_cocall_copy_end
+
+	/*
 	 * If scb_borrower_td in the callee's scb is NULL, then
 	 * the current thread is the caller thread and is going
 	 * to borrow the callee thread.  Set scb_borrower_td in
@@ -123,22 +139,6 @@ SWITCHER_ENTRY(switcher_cocall)
 5:
 	str	xzr, SCB_BORROWER_TD(c8)
 6:
-
-	/*
-	 * Put the caller cookie (caller's data capability with the tag
-	 * stripped off) where the callee wants it.
-	 */
-	ldr	c13, SCB_COOKIEP(c8)
-	cbz	x13, .Lcookie_done
-	clrtag	c1, c1
-	str	c1, [c13]
-.Lcookie_done:
-
-	/*
-	 * Copy the caller's output buffer into the callee's input buffer.
-	 */
-	SWITCHER_COPY c8, c3, x4, x14, switcher_cocall_copy_start, \
-	    switcher_cocall_copy_end
 
 	/*
 	 * Restore the callee's context.
@@ -180,7 +180,6 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 	stlr	czr, SCB_CALLER_SCB(c9)
 
 	/* Clear state in the caller's scb. */
-	str	czr, SCB_BORROWER_TD(c29)
 	str	czr, SCB_TARGET_SCB(c29)
 
 	ldr	c8, SCB_CSP(c29)
