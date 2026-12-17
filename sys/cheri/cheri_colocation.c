@@ -175,17 +175,6 @@ colocation_store_scb(struct thread *td, struct switchercb *scbp)
 	colocation_copyout_scb(td->td_scb, scbp);
 }
 
-static void
-colocation_store_caller_scb(struct switchercb * __capability user_scbp,
-    struct switchercb * __capability caller_scb)
-{
-	int error __diagused;
-
-	error = sucap(&user_scbp->scb_caller_scb, (intcap_t)caller_scb);
-	KASSERT(error == 0, ("%s: sucap to %#lp failed with error %d",
-	    __func__, user_scbp, error));
-}
-
 static bool
 colocation_fetch_caller_scb(struct thread *td, struct switchercb *scbp)
 {
@@ -241,31 +230,6 @@ colocation_fetch_callee_scb(struct thread *td, struct switchercb *scbp)
 	return (true);
 }
 
-static void
-wakeupcap(const void * __capability target, const char *who)
-{
-	const void *chan;
-
-	chan = (__cheri_fromcap const void *)target;
-	COLOCATION_DEBUG("waking up %s scb %p", who, chan);
-	wakeup(chan);
-}
-
-/*
- * This function is intended to wake up threads waiting
- * on this thread's SCB.
- */
-static void
-wakeupself(void)
-{
-	const void *chan;
-
-	chan = (__cheri_fromcap const void *)curthread->td_scb;
-
-	COLOCATION_DEBUG("waking up scb %p", chan);
-	wakeup(chan);
-}
-
 static void * __capability
 errno_cap(int error)
 {
@@ -317,11 +281,6 @@ colocation_thread_exit(struct thread *td)
 
 		vm_map_unlock(&vmspace->vm_map);
 	}
-
-	/*
-	 * Wake up any thread waiting on cocall_slow(2).
-	 */
-	wakeupself();
 
 	COLOCATION_DEBUG("terminating thread %p, scb %lp",
 	    td, td->td_scb);
@@ -467,38 +426,6 @@ trap:
 #endif
 	return (true);
 }
-
-
-#ifdef __aarch64__
-int
-copyuser(const void * __restrict __capability src,
-    void * __restrict __capability dst, size_t len)
-{
-	void *tmpbuf;
-	int error;
-
-	if (len == 0)
-		return (0);
-
-	KASSERT(src != NULL, ("%s: NULL src", __func__));
-	KASSERT(dst != NULL, ("%s: NULL dst", __func__));
-
-	tmpbuf = malloc(len, M_TEMP, M_WAITOK);
-	error = copyincap(src, tmpbuf, len);
-	if (error != 0) {
-		COLOCATION_DEBUG("copyin failed with error %d", error);
-		goto out;
-	}
-	error = copyoutcap(tmpbuf, dst, len);
-	if (error != 0) {
-		COLOCATION_DEBUG("copyout failed with error %d", error);
-		goto out;
-	}
-out:
-	free(tmpbuf, M_TEMP);
-	return (error);
-}
-#endif /* __aarch64__ */
 
 /*
  * Setup the per-thread switcher control block.
@@ -786,294 +713,6 @@ kern_copark(struct thread *td)
 	}
 
 	return (error);
-}
-
-int
-kern_cocall_slow(void * __capability target,
-    const void * __capability outbuf, size_t outlen,
-    void * __capability inbuf, size_t inlen)
-{
-	struct switchercb scb, calleescb;
-	struct switchercb * __capability targetscb;
-	struct thread *calleetd __diagused;
-	ssize_t received;
-	int error;
-	bool have_scb;
-
-	if (outbuf == NULL && outlen != 0) {
-		COLOCATION_DEBUG("outbuf == NULL, but outlen != 0, returning EINVAL");
-		return (EINVAL);
-	}
-	if (inbuf == NULL && inlen != 0) {
-		COLOCATION_DEBUG("inbuf == NULL, but inlen != 0, returning EINVAL");
-		return (EINVAL);
-	}
-
-	have_scb = colocation_fetch_scb(curthread, &scb);
-	if (!have_scb) {
-		COLOCATION_DEBUG("no scb, returning EINVAL");
-		return (EINVAL);
-	}
-
-	curproc->p_cocall_received = 0;
-
-	/*
-	 * Unseal the capability to the callee control block and load it.
-	 *
-	 * XXX: We could drop those three checks once we have a non-trapping unseal.
-	 */
-	if (cheri_gettag(target) == 0) {
-		COLOCATION_DEBUG("untagged target %#lp; returning EINVAL", target);
-		return (EINVAL);
-	}
-	if (cheri_getsealed(target) == 0) {
-		COLOCATION_DEBUG("unsealed target %#lp; returning EINVAL", target);
-		return (EINVAL);
-	}
-	if (cheri_gettype(target) == cheri_gettype(switcher_sealcap2)) {
-		COLOCATION_DEBUG("target %#lp type %lu != %#lp type %lu; returning EINVAL",
-		    target, cheri_gettype(target),
-		    switcher_sealcap2, cheri_gettype(switcher_sealcap2));
-		return (EINVAL);
-	}
-
-	targetscb = cheri_unseal(target, switcher_sealcap2);
-
-	SWITCHER_LOCK();
-	COLOCATION_DEBUG("starting with target %#lp", targetscb);
-again:
-	colocation_copyin_scb(targetscb, &calleescb);
-
-	/*
-	 * The protocol here is slightly different from the one used
-	 * by the switcher; this is to signal an error when the user
-	 * attempts to use kernel {cocall,coaccept}_slow() against
-	 * switcher {cocall,coaccept}().  Instead of signalling the
-	 * "available" status with NULL capability, instead we encode
-	 * it as zero-length capability, with offset set to EPROTOTYPE.
-	 */
-
-	if (cheri_gettag(calleescb.scb_caller_scb) == 0) {
-		COLOCATION_DEBUG("callee scb %#lp is waiting on switcher cocall", targetscb);
-		SWITCHER_UNLOCK();
-		return (EPROTOTYPE);
-	}
-
-	if (cheri_getlen(calleescb.scb_caller_scb) != 0) {
-		/*
-		 * Non-zero length means there's already a cocall in progress.
-		 */
-		COLOCATION_DEBUG("callee is busy, waiting on %lp", targetscb);
-		error = msleep((__cheri_fromcap const void *)targetscb,
-		    &switcher_lock, PCATCH, "cobusy", 0);
-		if (error != 0) {
-			COLOCATION_DEBUG("cobusy msleep failed with error %d",
-			    error);
-			SWITCHER_UNLOCK();
-			return (error);
-		}
-		goto again;
-	}
-
-	error = cheri_getoffset(calleescb.scb_caller_scb);
-	/*
-	 * EPROTOTYPE means we can proceed with cocall.
-	 */
-	if (error != EPROTOTYPE) {
-		COLOCATION_DEBUG("returning errno %d", error);
-		SWITCHER_UNLOCK();
-		return (error);
-	}
-
-	colocation_store_caller_scb(targetscb, curthread->td_scb);
-
-	scb.scb_callee_scb = targetscb;
-	scb.scb_outbuf = outbuf;
-	scb.scb_outlen = outlen;
-	scb.scb_inbuf = inbuf;
-	scb.scb_inlen = inlen;
-	/*
-	 * We don't need atomics here; nobody else could have modified
-	 * our (caller's) SCB.
-	 */
-	colocation_store_scb(curthread, &scb);
-
-	calleetd = (__cheri_fromcap struct thread *)calleescb.scb_td;
-	KASSERT(calleetd != NULL, ("%s: NULL calleetd?\n", __func__));
-
-	// XXX: What happens when the callee thread dies while we are here?
-	//      We need to hold it somehow.
-
-	/*
-	 * Wake up the callee and wait for them to copy the buffer,
-	 * return from coaccept_slow(2), call coaccept_slow(2) again,
-	 * and copy the buffer back.
-	 */
-	wakeupcap(targetscb, "callee");
-	COLOCATION_DEBUG("waiting on scb %lp", targetscb);
-	error = msleep((__cheri_fromcap const void *)targetscb,
-	    &switcher_lock, PCATCH, "cocall", 0);
-	// XXX: Are we sure we are done once we wake up?
-	if (error != 0 && error != ERESTART) {
-		COLOCATION_DEBUG("msleep failed with error %d", error);
-	}
-
-	colocation_store_caller_scb(targetscb, errno_cap(EPROTOTYPE));
-
-	/*
-	 * Wake up other callers that might be waiting in kern_cocall_slow().
-	 */
-	wakeupcap(targetscb, "callers sleeping on callee");
-	SWITCHER_UNLOCK();
-
-	/*
-	 * Return the error stored by the callee.
-	 */
-	received = curproc->p_cocall_received;
-	if (received >= 0) {
-		curthread->td_retval[0] = received;
-		return (0);
-	}
-
-	return (-received);
-}
-
-int
-sys_cocall_slow(struct thread *td, struct cocall_slow_args *uap)
-{
-
-	return (kern_cocall_slow(uap->target,
-	    uap->outbuf, uap->outlen, uap->inbuf, uap->inlen));
-}
-
-int
-kern_coaccept_slow(void * __capability * __capability cookiep,
-    const void * __capability outbuf, size_t outlen,
-    void * __capability inbuf, size_t inlen)
-{
-	struct switchercb scb, callerscb;
-	void * __capability cookie;
-	size_t copied;
-	int error;
-	bool have_scb, is_callee;
-
-	if (outbuf == NULL && outlen != 0) {
-		COLOCATION_DEBUG("outbuf == NULL, but outlen != 0, returning EINVAL");
-		return (EINVAL);
-	}
-	if (inbuf == NULL && inlen != 0) {
-		COLOCATION_DEBUG("inbuf == NULL, but inlen != 0, returning EINVAL");
-		return (EINVAL);
-	}
-
-	SWITCHER_LOCK();
-	have_scb = colocation_fetch_scb(curthread, &scb);
-	if (!have_scb) {
-		SWITCHER_UNLOCK();
-		COLOCATION_DEBUG("no scb, returning EINVAL");
-		return (EINVAL);
-	}
-
-	COLOCATION_DEBUG("read scb_caller_scb %#lp from scb %#lp",
-	    scb.scb_caller_scb, curthread->td_scb);
-	if (cheri_getlen(scb.scb_caller_scb) == 0) {
-		/*
-		 * Offset-encoded EPROTOTYPE means there's a coaccept_slow(2)
-		 * waiting.
-		 *
-		 * No atomics needed here; couldn't have raced with cocall(2),
-		 * as it would bounce due to scb_caller_scb not being NULL;
-		 * couldn't have raced with coaccept(2), because a thread cannot
-		 * call coaccept_slow(2) and coaccept(2) at the same time.
-		 */
-		colocation_store_caller_scb(curthread->td_scb, errno_cap(EPROTOTYPE));
-	} else {
-		/*
-		 * There's a caller waiting for us, get them their data
-		 * and wake them up.
-		 */
-		is_callee = colocation_fetch_caller_scb(curthread, &callerscb);
-		KASSERT(is_callee, ("%s: no caller?", __func__));
-
-		/*
-		 * Move data from callee to caller.
-		 *
-		 * XXX MOVE THIS SOMEWHERE FFS
-		 */
-		copied = MIN(outlen, callerscb.scb_inlen);
-		error = copyuser(outbuf, callerscb.scb_inbuf, copied);
-		if (error != 0) {
-			callerscb.scb_td->td_proc->p_cocall_received = -error;
-			SWITCHER_UNLOCK();
-			COLOCATION_DEBUG("copyuser error %d, waking up %lp",
-			    error, callerscb.scb_td->td_scb);
-			wakeupself();
-			return (error);
-		}
-		callerscb.scb_td->td_proc->p_cocall_received = copied;
-
-		wakeupself();
-	}
-
-again:
-	/*
-	 * Wait for new caller.
-	 */
-	COLOCATION_DEBUG("waiting on %lp", curthread->td_scb);
-	error = msleep((__cheri_fromcap const void *)curthread->td_scb,
-	    &switcher_lock, PCATCH, "coaccept", 0);
-	if (error != 0) {
-		SWITCHER_UNLOCK();
-		COLOCATION_DEBUG("msleep failed with error %d", error);
-		return (error);
-	}
-
-	/*
-	 * Both SCBs have likely been changed by cocall_slow(); refetch them.
-	 */
-	have_scb = colocation_fetch_scb(curthread, &scb);
-	KASSERT(have_scb, ("%s: lost scb?", __func__));
-	is_callee = colocation_fetch_caller_scb(curthread, &callerscb);
-	if (!is_callee) {
-		COLOCATION_DEBUG("woken up, but no caller yet");
-		goto again;
-	}
-	SWITCHER_UNLOCK();
-
-	/*
-	 * Move data from caller to callee.
-	 */
-	copied = MIN(inlen, callerscb.scb_outlen); // XXX
-	error = copyuser(callerscb.scb_outbuf, inbuf, copied);
-	if (error != 0) {
-		COLOCATION_DEBUG("copyuser error %d", error);
-		wakeupself();
-		return (error);
-	}
-
-	/*
-	 * Fill in the caller cookie.
-	 */
-	if (cookiep != NULL) {
-		cookie = cheri_cleartag(scb.scb_caller_scb);
-		error = sucap(cookiep, (intcap_t)cookie) == 0 ? 0 : EFAULT;
-		if (error != 0) {
-			COLOCATION_DEBUG("sucap error %d", error);
-			wakeupself();
-			return (error);
-		}
-	}
-
-	curthread->td_retval[0] = copied;
-	return (0);
-}
-
-int
-sys_coaccept_slow(struct thread *td, struct coaccept_slow_args *uap)
-{
-
-	return (kern_coaccept_slow(uap->cookiep,
-	    uap->outbuf, uap->outlen, uap->inbuf, uap->inlen));
 }
 
 /*
@@ -1367,18 +1006,6 @@ sys_copark(struct thread *td, struct copark_args *uap)
 
 int
 sys_cogetpid(struct thread *td, struct cogetpid_args *uap)
-{
-	return (ENOSYS);
-}
-
-int
-sys_cocall_slow(struct thread *td, struct cocall_slow_args *uap)
-{
-	return (ENOSYS);
-}
-
-int
-sys_coaccept_slow(struct thread *td, struct coaccept_slow_args *uap)
 {
 	return (ENOSYS);
 }

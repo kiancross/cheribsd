@@ -3130,24 +3130,8 @@
 		    int flag
 		);
 	}
-548	AUE_NULL	STD|CAPENABLED {
-		ssize_t cocall_slow(
-		    _In_ void * __capability target,
-		    _In_reads_bytes_(outlen) const void * __capability outbuf,
-		    size_t outlen,
-		    _Out_writes_bytes_(inlen) void * __capability inbuf,
-		    size_t inlen
-		);
-	}
-549	AUE_NULL	STD|CAPENABLED {
-		ssize_t coaccept_slow(
-		    _Inout_ void * __capability *cookiep,
-		    _In_reads_bytes_(outlen) const void * __capability outbuf,
-		    size_t outlen,
-		    _Out_writes_bytes_(inlen) void * __capability inbuf,
-		    size_t inlen
-		);
-	}
+548	AUE_NULL	OBSOL	cocall_slow
+549	AUE_NULL	OBSOL	coaccept_slow
 550	AUE_FSYNC	STD|CAPENABLED {
 		int fdatasync(
 		    int fd

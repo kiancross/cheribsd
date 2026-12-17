@@ -795,8 +795,6 @@ struct proc {
 	int			p_capc;
 	void * __capability	*p_capv;
 	const void 		*p_capv_vmspace;
-
-	ssize_t			p_cocall_received;
 };
 
 #define	p_session	p_pgrp->pg_session

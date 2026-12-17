@@ -1738,20 +1738,6 @@ struct utimensat_args {
 	char times_l_[PADL_(const struct timespec * __kerncap)]; const struct timespec * __kerncap times; char times_r_[PADR_(const struct timespec * __kerncap)];
 	char flag_l_[PADL_(int)]; int flag; char flag_r_[PADR_(int)];
 };
-struct cocall_slow_args {
-	char target_l_[PADL_(void * __kerncap __capability)]; void * __kerncap __capability target; char target_r_[PADR_(void * __kerncap __capability)];
-	char outbuf_l_[PADL_(const void * __kerncap __capability)]; const void * __kerncap __capability outbuf; char outbuf_r_[PADR_(const void * __kerncap __capability)];
-	char outlen_l_[PADL_(size_t)]; size_t outlen; char outlen_r_[PADR_(size_t)];
-	char inbuf_l_[PADL_(void * __kerncap __capability)]; void * __kerncap __capability inbuf; char inbuf_r_[PADR_(void * __kerncap __capability)];
-	char inlen_l_[PADL_(size_t)]; size_t inlen; char inlen_r_[PADR_(size_t)];
-};
-struct coaccept_slow_args {
-	char cookiep_l_[PADL_(void * __kerncap __capability * __kerncap)]; void * __kerncap __capability * __kerncap cookiep; char cookiep_r_[PADR_(void * __kerncap __capability * __kerncap)];
-	char outbuf_l_[PADL_(const void * __kerncap __capability)]; const void * __kerncap __capability outbuf; char outbuf_r_[PADR_(const void * __kerncap __capability)];
-	char outlen_l_[PADL_(size_t)]; size_t outlen; char outlen_r_[PADR_(size_t)];
-	char inbuf_l_[PADL_(void * __kerncap __capability)]; void * __kerncap __capability inbuf; char inbuf_r_[PADR_(void * __kerncap __capability)];
-	char inlen_l_[PADL_(size_t)]; size_t inlen; char inlen_r_[PADR_(size_t)];
-};
 struct fdatasync_args {
 	char fd_l_[PADL_(int)]; int fd; char fd_r_[PADR_(int)];
 };
@@ -2334,8 +2320,6 @@ int	sys_procctl(struct thread *, struct procctl_args *);
 int	sys_ppoll(struct thread *, struct ppoll_args *);
 int	sys_futimens(struct thread *, struct futimens_args *);
 int	sys_utimensat(struct thread *, struct utimensat_args *);
-int	sys_cocall_slow(struct thread *, struct cocall_slow_args *);
-int	sys_coaccept_slow(struct thread *, struct coaccept_slow_args *);
 int	sys_fdatasync(struct thread *, struct fdatasync_args *);
 int	sys_fstat(struct thread *, struct fstat_args *);
 int	sys_fstatat(struct thread *, struct fstatat_args *);
@@ -3330,8 +3314,6 @@ int	freebsd13_swapoff(struct thread *, struct freebsd13_swapoff_args *);
 #define	SYS_AUE_ppoll	AUE_POLL
 #define	SYS_AUE_futimens	AUE_FUTIMES
 #define	SYS_AUE_utimensat	AUE_FUTIMESAT
-#define	SYS_AUE_cocall_slow	AUE_NULL
-#define	SYS_AUE_coaccept_slow	AUE_NULL
 #define	SYS_AUE_fdatasync	AUE_FSYNC
 #define	SYS_AUE_fstat	AUE_FSTAT
 #define	SYS_AUE_fstatat	AUE_FSTATAT

@@ -751,10 +751,6 @@ FBSDprivate_1.0 {
 	__sys_futimens;
 	_utimensat;
 	__sys_utimensat;
-	_cocall_slow;
-	__sys_cocall_slow;
-	_coaccept_slow;
-	__sys_coaccept_slow;
 	_fdatasync;
 	__sys_fdatasync;
 	_fstat;

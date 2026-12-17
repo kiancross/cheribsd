@@ -487,6 +487,8 @@
 #define	FREEBSD64_SYS_freebsd64_ppoll	545
 #define	FREEBSD64_SYS_freebsd64_futimens	546
 #define	FREEBSD64_SYS_freebsd64_utimensat	547
+				/* 548 is obsolete cocall_slow */
+				/* 549 is obsolete coaccept_slow */
 #define	FREEBSD64_SYS_fdatasync	550
 #define	FREEBSD64_SYS_freebsd64_fstat	551
 #define	FREEBSD64_SYS_freebsd64_fstatat	552

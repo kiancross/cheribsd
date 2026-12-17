@@ -3217,28 +3217,6 @@ systrace_args(int sysnum, void *params, uint64_t *uarg, int *n_args)
 		*n_args = 4;
 		break;
 	}
-	/* cocall_slow */
-	case 548: {
-		struct cocall_slow_args *p = params;
-		uarg[a++] = (intptr_t)p->target; /* void * __kerncap __capability */
-		uarg[a++] = (intptr_t)p->outbuf; /* const void * __kerncap __capability */
-		uarg[a++] = p->outlen; /* size_t */
-		uarg[a++] = (intptr_t)p->inbuf; /* void * __kerncap __capability */
-		uarg[a++] = p->inlen; /* size_t */
-		*n_args = 5;
-		break;
-	}
-	/* coaccept_slow */
-	case 549: {
-		struct coaccept_slow_args *p = params;
-		uarg[a++] = (intptr_t)p->cookiep; /* void * __kerncap __capability * __kerncap */
-		uarg[a++] = (intptr_t)p->outbuf; /* const void * __kerncap __capability */
-		uarg[a++] = p->outlen; /* size_t */
-		uarg[a++] = (intptr_t)p->inbuf; /* void * __kerncap __capability */
-		uarg[a++] = p->inlen; /* size_t */
-		*n_args = 5;
-		break;
-	}
 	/* fdatasync */
 	case 550: {
 		struct fdatasync_args *p = params;
@@ -8953,50 +8931,6 @@ systrace_entry_setargdesc(int sysnum, int ndx, char *desc, size_t descsz)
 			break;
 		};
 		break;
-	/* cocall_slow */
-	case 548:
-		switch (ndx) {
-		case 0:
-			p = "userland void * __kerncap __capability";
-			break;
-		case 1:
-			p = "userland const void * __kerncap __capability";
-			break;
-		case 2:
-			p = "size_t";
-			break;
-		case 3:
-			p = "userland void * __kerncap __capability";
-			break;
-		case 4:
-			p = "size_t";
-			break;
-		default:
-			break;
-		};
-		break;
-	/* coaccept_slow */
-	case 549:
-		switch (ndx) {
-		case 0:
-			p = "userland void * __kerncap __capability * __kerncap";
-			break;
-		case 1:
-			p = "userland const void * __kerncap __capability";
-			break;
-		case 2:
-			p = "size_t";
-			break;
-		case 3:
-			p = "userland void * __kerncap __capability";
-			break;
-		case 4:
-			p = "size_t";
-			break;
-		default:
-			break;
-		};
-		break;
 	/* fdatasync */
 	case 550:
 		switch (ndx) {
@@ -11501,16 +11435,6 @@ systrace_return_setargdesc(int sysnum, int ndx, char *desc, size_t descsz)
 	case 547:
 		if (ndx == 0 || ndx == 1)
 			p = "int";
-		break;
-	/* cocall_slow */
-	case 548:
-		if (ndx == 0 || ndx == 1)
-			p = "ssize_t";
-		break;
-	/* coaccept_slow */
-	case 549:
-		if (ndx == 0 || ndx == 1)
-			p = "ssize_t";
 		break;
 	/* fdatasync */
 	case 550:

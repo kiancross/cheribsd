@@ -425,8 +425,6 @@ int __result_use_or_ignore_check copyoutcap_nofault(
 #else
 #define	copyoutcap_nofault	copyout_nofault
 #endif
-int	copyuser(const void * __restrict __capability usrc,
-	    void * __restrict __capability udst, size_t len);
 
 #ifdef SAN_NEEDS_INTERCEPTORS
 int	SAN_INTERCEPTOR(copyin)(const void *, void *, size_t);
