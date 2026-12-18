@@ -67,6 +67,9 @@ __FBSDID("$FreeBSD$");
 #ifdef VFP
 #include <machine/vfp.h>
 #endif
+#ifdef __riscv
+#include <machine/fpe.h>
+#endif
 
 #ifdef DDB
 #include <ddb/ddb.h>
@@ -485,7 +488,11 @@ struct colocation_user_state {
 	uintcap_t		us_rctpidr;	/* RCTPIDR_EL0 */
 	uintcap_t		us_rddc;	/* RDDC_EL0 */
 #endif
-	/* XXX: RISC-V's FP registers are missing. */
+#ifdef __riscv
+	uint64_t		us_fpregs[32][2];
+	uint64_t		us_fcsr;
+	uint64_t		us_fpflags;	/* PCB_FP_STARTED or 0 */
+#endif
 };
 
 /*
@@ -518,6 +525,25 @@ colocation_get_user_state(struct thread *td, struct colocation_user_state *us)
 	us->us_rcsp = READ_SPECIALREG_CAP(rcsp_el0);
 	us->us_rctpidr = READ_SPECIALREG_CAP(rctpidr_el0);
 	us->us_rddc = READ_SPECIALREG_CAP(rddc_el0);
+#endif
+
+#ifdef __riscv
+	us->us_fpflags = td->td_pcb->pcb_fpflags & PCB_FP_USERMASK;
+	if ((us->us_fpflags & PCB_FP_STARTED) != 0) {
+		/*
+		 * td's FP values stay in the CPU's registers until td switches
+		 * out, so save them to the pcb first.
+		 */
+		critical_enter();
+		fpe_state_save(td);
+		critical_exit();
+		memcpy(us->us_fpregs, td->td_pcb->pcb_x,
+		    sizeof(us->us_fpregs));
+		us->us_fcsr = td->td_pcb->pcb_fcsr;
+	} else {
+		memset(us->us_fpregs, 0, sizeof(us->us_fpregs));
+		us->us_fcsr = 0;
+	}
 #endif
 }
 
@@ -560,6 +586,17 @@ colocation_set_user_state(struct thread *td,
 	pcb->pcb_rcsp_el0 = us->us_rcsp;
 	pcb->pcb_rctpidr_el0 = us->us_rctpidr;
 	pcb->pcb_rddc_el0 = us->us_rddc;
+#endif
+
+#ifdef __riscv
+	/*
+	 * cpu_switch() loads these into the CPU when td next runs, if the FS
+	 * field of the frame copied above is not Off.
+	 */
+	memcpy(pcb->pcb_x, us->us_fpregs, sizeof(pcb->pcb_x));
+	pcb->pcb_fcsr = us->us_fcsr;
+	pcb->pcb_fpflags = (pcb->pcb_fpflags & ~PCB_FP_USERMASK) |
+	    us->us_fpflags;
 #endif
 }
 
