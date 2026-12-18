@@ -438,8 +438,7 @@ colocation_vacate(struct thread *td)
 }
 
 bool
-colocation_trap_in_switcher(struct thread *td, struct trapframe *trapframe,
-    const char *msg)
+colocation_pc_in_switcher(struct thread *td, struct trapframe *trapframe)
 {
 	const struct sysentvec *sv;
 	vm_offset_t addr;
@@ -448,17 +447,25 @@ colocation_trap_in_switcher(struct thread *td, struct trapframe *trapframe,
 	addr = TRAPF_PC(trapframe);
 
 	if (addr >= sv->sv_cocall_base && addr < sv->sv_cocall_base + sv->sv_cocall_len)
-		goto trap;
+		return (true);
 	if (addr >= sv->sv_coaccept_base && addr < sv->sv_coaccept_base + sv->sv_coaccept_len)
-		goto trap;
+		return (true);
 	return (false);
-trap:
+}
+
+void
+colocation_debug_switcher_trap(struct thread *td, struct trapframe *trapframe,
+    const char *msg)
+{
+
+	if (!colocation_pc_in_switcher(td, trapframe))
+		return;
+
 	COLOCATION_DEBUG("%s in switcher", msg);
 #ifdef DDB
 	if (kdb_on_switcher_trap)
 		kdb_enter(KDB_WHY_CHERI, msg);
 #endif
-	return (true);
 }
 
 
