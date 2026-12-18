@@ -883,6 +883,18 @@ switcher_user_address(const struct sysentvec *sv, const char *switcher,
 }
 
 /*
+ * Return the address at which sv's shared page holds the coaccept switcher's
+ * syscall instruction that calls covacate(2).
+ */
+static vm_offset_t
+switcher_covacate_pc(const struct sysentvec *sv)
+{
+
+	return (switcher_user_address(sv, switcher_coaccept,
+	    switcher_coaccept_covacate));
+}
+
+/*
  * If the fault at trapframe's PC is in a fault window, set the PC to the
  * window's resume label and the first return register to error, and return
  * true.
@@ -958,8 +970,7 @@ colocation_handler_must_wait(struct thread *td)
 	 * syscall instruction, and once covacate(2) has returned ERESTART, on
 	 * that instruction.
 	 */
-	covacate_pc = switcher_user_address(sv, switcher_coaccept,
-	    switcher_coaccept_covacate);
+	covacate_pc = switcher_covacate_pc(sv);
 	if (colocation_pc_in_switcher(td, td->td_frame) && pc != covacate_pc &&
 	    pc != covacate_pc + 4)
 		return (true);
@@ -1299,6 +1310,17 @@ int
 kern_covacate(struct thread *td)
 {
 	struct switchercb * __capability tdcap;
+	const struct sysentvec *sv;
+
+	/*
+	 * Only the coaccept switcher calls covacate(2), from the syscall
+	 * instruction just before td's PC.  A direct caller's state is in its
+	 * frame, which no cocall resumes from, so the caller would sleep for
+	 * ever.
+	 */
+	sv = td->td_proc->p_sysent;
+	if (TRAPF_PC(td->td_frame) != switcher_covacate_pc(sv) + 4)
+		return (EINVAL);
 
 	KFAIL_POINT_CODE(DEBUG_FP, colocation_covacate_pre_sleep,
 	    /* do nothing */);

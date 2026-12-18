@@ -5759,8 +5759,7 @@ CHERIBSDTEST(colocation_reentrant_coaccept,
 }
 
 CHERIBSDTEST(colocation_direct_covacate,
-    "Check that covacate(2) fails unless the coaccept switcher calls it",
-    .ct_xfail_reason = "covacate(2) accepts any caller")
+    "Check that covacate(2) fails unless the coaccept switcher calls it")
 {
 	if (syscall(SYS_covacate) != -1)
 		cheribsdtest_failure_errx("covacate(2) returned");
