@@ -6735,6 +6735,135 @@ CHERIBSDTEST(colocation_q8_q15_across_vacate,
 	}
 }
 
+#define	COLOCATION_FP_AFTER_HOSTING_SERVICE	"colocation_fp_after_hosting"
+
+/* Ends B with status 0 unless its signal context holds A's q8-q15 markers. */
+static void
+fp_after_hosting_handler(int sig __unused, siginfo_t *info __unused,
+    void *arg)
+{
+	struct fp_q_value markers[FP_MARKER_COUNT];
+	const mcontext_t *mc;
+	__uint128_t q;
+	int i;
+
+	mc = &((const ucontext_t *)arg)->uc_mcontext;
+	build_fp_markers(markers);
+	for (i = 0; i < FP_MARKER_COUNT; i++) {
+		q = mc->mc_fpregs.fp_q[FP_MARKER_FIRST_REG + i];
+		if ((uint64_t)q == markers[i].low &&
+		    (uint64_t)(q >> 64) == markers[i].high)
+			_exit(EX_SOFTWARE);
+	}
+	_exit(0);
+}
+
+static void __dead2
+fp_after_hosting_callee(void)
+{
+	struct sigaction sa;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = fp_after_hosting_handler;
+	sa.sa_flags = SA_SIGINFO;
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGUSR1, &sa, NULL) != 0)
+		err(EX_OSERR, "sigaction");
+
+	signal_after_hosting_serve();
+}
+
+static void
+fp_after_hosting_fault_handler(int sig __unused)
+{
+
+	_exit(0);
+}
+
+static void __dead2
+fp_after_hosting_caller(void)
+{
+	struct fp_q_value markers[FP_MARKER_COUNT];
+	volatile int *flag;
+	const void *untagged;
+	intcap_t buf = 0;
+	void *target;
+
+	if (signal(SIGPROT, fp_after_hosting_fault_handler) == SIG_ERR)
+		err(EX_OSERR, "signal");
+
+	target = child_wait_for_service(COLOCATION_FP_AFTER_HOSTING_SERVICE);
+
+	/* B replies with a pointer to the test process's flag. */
+	if (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "cocall");
+	flag = (volatile int *)buf;
+
+	build_fp_markers(markers);
+	untagged = cheri_cleartag(&buf);
+
+	/*
+	 * Tell the test process that A's code runs on TB.  Then load the
+	 * markers, wait without a syscall until the test process has sent B its
+	 * signal, and load through an untagged capability, which faults.  These
+	 * three steps are one asm statement, so that no compiled code uses
+	 * q8-q15 between them.
+	 */
+	*flag = 1;
+	__asm__ __volatile__ (
+	    "ldp q8, q9, [%0]\n\t"
+	    "ldp q10, q11, [%0, #32]\n\t"
+	    "ldp q12, q13, [%0, #64]\n\t"
+	    "ldp q14, q15, [%0, #96]\n\t"
+	    "1:\n\t"
+	    "ldr w9, [%1]\n\t"
+	    "cmp w9, #1\n\t"
+	    "b.eq 1b\n\t"
+	    "ldr x9, [%2]"
+	    : : "C" (markers), "C" (flag), "C" (untagged)
+	    : "x9", "cc", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
+	    "memory");
+
+	errx(EX_SOFTWARE, "a load through an untagged capability succeeded");
+}
+
+static void
+colocation_fp_after_hosting_child(void)
+{
+	if (coregister_wins(COLOCATION_FP_AFTER_HOSTING_SERVICE))
+		fp_after_hosting_callee();	/* callee B */
+
+	fp_after_hosting_caller();		/* caller A */
+}
+
+/*
+ * As in colocation_signal_after_hosting, B replies to A from TB, and P sends B
+ * a signal while A's code runs there.  A's code loads markers into q8-q15 and
+ * then faults, which sends it home to TA.  TB then calls covacate(2) again, and
+ * B's handler runs on TB before or after that call.
+ *
+ *	P>B
+ *	P<B
+ *	A>B		=> {TA->B, (A)}
+ *	B@		=> {(A)}
+ *	A<B		=> {TB->A}	SIGUSR1 to B
+ *	A faults	=> {}
+ *
+ * Property under test: B's signal context holds none of A's markers in
+ * q8-q15.
+ */
+CHERIBSDTEST(colocation_fp_after_hosting,
+    "Check that a callee's signal context holds none of its caller's q8-q15 "
+    "after the caller's code has faulted on the callee's thread",
+    .ct_child_func = colocation_fp_after_hosting_child,
+    .ct_xfail_reason =
+	"When a fault sends a caller's code home, the kernel leaves the "
+	"caller's FP registers on the thread that the code left")
+{
+	signal_after_hosting_run(COLOCATION_FP_AFTER_HOSTING_SERVICE);
+	cheribsdtest_success();
+}
+
 CHERIBSDTEST(colocation_c19_c28_via_coaccept,
     "Check that a callee's c19-c28 keep their values across coaccept()",
     .ct_child_func = colocation_c19_c28_callee)
