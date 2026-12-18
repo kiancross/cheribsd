@@ -384,6 +384,8 @@ ast_sig(struct thread *td, int tda)
 		has_guest = true;
 	}
 	hold = colocation_handler_must_wait(td);
+	if (!hold)
+		colocation_load_handler_state(td);
 #endif
 
 	/*

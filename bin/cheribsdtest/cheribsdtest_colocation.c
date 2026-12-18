@@ -4169,20 +4169,6 @@ deeper_coaccept_callee(void)
 }
 
 /*
- * Under c18n, rtld runs the handler in its compartment, on the stack top that
- * rtld's stack lookup table records for that compartment, which the deeper
- * call to coaccept() updated.  The canary then survives even when the kernel
- * gives the handler a stale stack pointer.
- */
-#ifdef CHERIBSD_C18N_TESTS
-#define	DEEPER_COACCEPT_XFAIL	NULL
-#else
-#define	DEEPER_COACCEPT_XFAIL						\
-	"The handler of an idle callee runs on the stack pointer of "	\
-	"the callee's first coaccept()"
-#endif
-
-/*
  * A signal to an idle callee runs its handler on the callee's own thread,
  * which sleeps in covacate(2) from the callee's first coaccept().  The
  * callee's code now waits in a later coaccept(), from a deeper frame.
@@ -4195,8 +4181,7 @@ CHERIBSDTEST(colocation_signal_after_deeper_coaccept,
     "Check that a signal handler of a callee waiting in coaccept() leaves "
     "the callee's stack intact when the callee's first coaccept() was in a "
     "shallower frame",
-    .ct_child_func = deeper_coaccept_callee,
-    .ct_xfail_reason = DEEPER_COACCEPT_XFAIL)
+    .ct_child_func = deeper_coaccept_callee)
 {
 	struct deeper_coaccept_reply reply;
 	intcap_t buf = 0;
@@ -4300,10 +4285,7 @@ CHERIBSDTEST(colocation_handler_rounding_mode,
     "Check that a signal handler of a callee waiting in coaccept() has the "
     "callee's rounding mode, and that the callee keeps that mode when the "
     "handler leaves with siglongjmp(3)",
-    .ct_child_func = handler_rounding_mode_callee,
-    .ct_xfail_reason =
-	"The handler of an idle callee runs with the rounding mode that the "
-	"callee had in its first coaccept()")
+    .ct_child_func = handler_rounding_mode_callee)
 {
 	struct handler_rounding_mode_result *result;
 	void *target;

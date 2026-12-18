@@ -548,8 +548,9 @@ colocation_get_user_state(struct thread *td, struct colocation_user_state *us)
 }
 
 /*
- * Give td the user state us.  td is asleep and has switched out, so its state
- * is all in memory, and the thread lock keeps it asleep.
+ * Give td the user state us.  td is the current thread, or is asleep and has
+ * switched out (so its state is all in memory), with its thread lock held (so
+ * it stays asleep).
  */
 static void
 colocation_set_user_state(struct thread *td,
@@ -557,9 +558,11 @@ colocation_set_user_state(struct thread *td,
 {
 	struct pcb *pcb;
 
-	THREAD_LOCK_ASSERT(td, MA_OWNED);
-	KASSERT(TD_IS_SLEEPING(td),
-	    ("%s: td %p has not switched out", __func__, td));
+	if (td != curthread) {
+		THREAD_LOCK_ASSERT(td, MA_OWNED);
+		KASSERT(TD_IS_SLEEPING(td),
+		    ("%s: td %p has not switched out", __func__, td));
+	}
 
 	pcb = td->td_pcb;
 	*td->td_frame = us->us_frame;
@@ -568,6 +571,16 @@ colocation_set_user_state(struct thread *td,
 	KASSERT((pcb->pcb_fpflags & PCB_FP_SVEVALID) == 0,
 	    ("%s: td %p has SVE state, which the user state leaves out",
 	    __func__, td));
+
+	/*
+	 * Turn off the current thread's FP registers, so that its next use of
+	 * FP traps and loads the values below.
+	 */
+	if (td == curthread) {
+		critical_enter();
+		vfp_discard(td);
+		critical_exit();
+	}
 
 	*pcb->pcb_fpusaved = us->us_vfp;
 
@@ -582,13 +595,28 @@ colocation_set_user_state(struct thread *td,
 #endif
 
 #ifdef __aarch64__
-	pcb->pcb_tpidr_el0 = us->us_tls;
-	pcb->pcb_rcsp_el0 = us->us_rcsp;
-	pcb->pcb_rctpidr_el0 = us->us_rctpidr;
-	pcb->pcb_rddc_el0 = us->us_rddc;
+	if (td == curthread) {
+		WRITE_SPECIALREG_CAP(ctpidr_el0, us->us_tls);
+		WRITE_SPECIALREG_CAP(rcsp_el0, us->us_rcsp);
+		WRITE_SPECIALREG_CAP(rctpidr_el0, us->us_rctpidr);
+		WRITE_SPECIALREG_CAP(rddc_el0, us->us_rddc);
+	} else {
+		pcb->pcb_tpidr_el0 = us->us_tls;
+		pcb->pcb_rcsp_el0 = us->us_rcsp;
+		pcb->pcb_rctpidr_el0 = us->us_rctpidr;
+		pcb->pcb_rddc_el0 = us->us_rddc;
+	}
 #endif
 
 #ifdef __riscv
+	/*
+	 * XXX: nothing here loads the current thread's FP registers, which stay
+	 * in the CPU, so a used FP state must be the one that td has already.
+	 */
+	KASSERT(td != curthread || (us->us_fpflags & PCB_FP_STARTED) == 0 ||
+	    memcmp(pcb->pcb_x, us->us_fpregs, sizeof(pcb->pcb_x)) == 0,
+	    ("%s: new FP registers for curthread %p", __func__, td));
+
 	/*
 	 * cpu_switch() loads these into the CPU when td next runs, if the FS
 	 * field of the frame copied above is not Off.
@@ -599,29 +627,6 @@ colocation_set_user_state(struct thread *td,
 	    us->us_fpflags;
 #endif
 }
-
-#ifdef __aarch64__
-/*
- * Restore the TLS pointer and the Restricted registers of td's own code, which
- * the switcher saved in td's SCB when that code last entered it.  td has just
- * sent a guest home, so until the restore they hold the guest's values, and a
- * signal handler that the kernel runs on td before td's own code returns could
- * reach the guest's memory through them.  td's trapframe, DDC included, can
- * still hold another process's values, as can its FP registers (which cannot
- * hold a capability).
- */
-static void
-colocation_restore_own_sysregs(struct thread *td)
-{
-	struct switchercb scb;
-
-	colocation_copyin_scb(td->td_scb, &scb);
-	WRITE_SPECIALREG_CAP(ctpidr_el0, scb.scb_tls);
-	WRITE_SPECIALREG_CAP(rcsp_el0, scb.scb_rcsp);
-	WRITE_SPECIALREG_CAP(rctpidr_el0, scb.scb_rctpidr);
-	WRITE_SPECIALREG_CAP(rddc_el0, scb.scb_rddc);
-}
-#endif
 
 /*
  * Send the code of td's guest home, so that the syscall the guest is making, or
@@ -833,9 +838,18 @@ colocation_vacate_or_sleep(struct thread *td, enum colocation_trap_kind kind)
 	if (!colocation_vacate(td, guestcap, kind))
 		return (false);
 
-	/* RISC-V keeps its TLS pointer, tp, in the trapframe. */
+	/*
+	 * td's own code is away, so td must not keep the guest's TLS pointer
+	 * and Restricted registers, and needs none of its own: a handler that
+	 * runs on td takes them from td's SCB, in
+	 * colocation_load_handler_state().  RISC-V keeps its TLS pointer, tp,
+	 * in the trapframe.
+	 */
 #ifdef __aarch64__
-	colocation_restore_own_sysregs(td);
+	WRITE_SPECIALREG_CAP(ctpidr_el0, 0);
+	WRITE_SPECIALREG_CAP(rcsp_el0, 0);
+	WRITE_SPECIALREG_CAP(rctpidr_el0, 0);
+	WRITE_SPECIALREG_CAP(rddc_el0, 0);
 #endif
 	return (true);
 }
@@ -1062,6 +1076,61 @@ colocation_handler_must_wait(struct thread *td)
 		return (false);
 
 	return (cheri_gettag(lockcap) != 0);
+}
+
+/*
+ * Called by ast_sig() when a signal handler may run on td.  If td's own code
+ * waits in coaccept(), td's trapframe is the one from its call to covacate(2):
+ * the frame of the callee's first coaccept(), or another process's after a
+ * send-home.  The switcher saved the state of td's code in td's SCB when the
+ * code last entered it, so give the handler that code's stack pointer, FPCR,
+ * FPSR, DDC, TLS pointer, and Restricted registers from there.
+ *
+ * XXX: on RISC-V, the handler gets only the stack pointer from the SCB.  The
+ * SCB also holds fcsr, but colocation_set_user_state() cannot load it for the
+ * current thread.
+ */
+void
+colocation_load_handler_state(struct thread *td)
+{
+	struct colocation_user_state us;
+	struct switchercb scb;
+	const struct sysentvec *sv;
+	vm_offset_t covacate_pc;
+	vm_offset_t pc;
+
+	if (td->td_scb == NULL)
+		return;
+
+	/*
+	 * Once a handler runs, the PC is elsewhere, so that a nested signal, or
+	 * one after a handler has left with siglongjmp(), keeps the live stack.
+	 */
+	sv = td->td_proc->p_sysent;
+	pc = TRAPF_PC(td->td_frame);
+	covacate_pc = switcher_covacate_pc(sv);
+	if (pc != covacate_pc && pc != covacate_pc + 4)
+		return;
+
+	/* A guest here is td's own code, whose registers are in the frame. */
+	colocation_copyin_scb(td->td_scb, &scb);
+	if (scb.scb_guest_scb != NULL)
+		return;
+
+	colocation_get_user_state(td, &us);
+	us.us_frame.tf_sp = (uintcap_t)scb.scb_csp;
+#ifdef VFP
+	us.us_vfp.vfp_fpcr = (__cheri_addr uint64_t)scb.scb_fpcr;
+	us.us_vfp.vfp_fpsr = (__cheri_addr uint64_t)scb.scb_fpsr;
+#endif
+#ifdef __aarch64__
+	us.us_frame.tf_ddc = (uintcap_t)scb.scb_ddc;
+	us.us_tls = (uintcap_t)scb.scb_tls;
+	us.us_rcsp = (uintcap_t)scb.scb_rcsp;
+	us.us_rctpidr = (uintcap_t)scb.scb_rctpidr;
+	us.us_rddc = (uintcap_t)scb.scb_rddc;
+#endif
+	colocation_set_user_state(td, &us);
 }
 
 /*
