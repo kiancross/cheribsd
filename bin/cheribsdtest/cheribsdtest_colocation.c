@@ -6855,10 +6855,7 @@ colocation_fp_after_hosting_child(void)
 CHERIBSDTEST(colocation_fp_after_hosting,
     "Check that a callee's signal context holds none of its caller's q8-q15 "
     "after the caller's code has faulted on the callee's thread",
-    .ct_child_func = colocation_fp_after_hosting_child,
-    .ct_xfail_reason =
-	"When a fault sends a caller's code home, the kernel leaves the "
-	"caller's FP registers on the thread that the code left")
+    .ct_child_func = colocation_fp_after_hosting_child)
 {
 	signal_after_hosting_run(COLOCATION_FP_AFTER_HOSTING_SERVICE);
 	cheribsdtest_success();

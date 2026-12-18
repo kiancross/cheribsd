@@ -839,12 +839,22 @@ colocation_vacate_or_sleep(struct thread *td, enum colocation_trap_kind kind)
 		return (false);
 
 	/*
-	 * td's own code is away, so td must not keep the guest's TLS pointer
-	 * and Restricted registers, and needs none of its own: a handler that
-	 * runs on td takes them from td's SCB, in
+	 * td's own code is away, so td must not keep the guest's FP registers,
+	 * TLS pointer, and Restricted registers, and needs none of its own: a
+	 * handler that runs on td takes what it needs from td's SCB, in
 	 * colocation_load_handler_state().  RISC-V keeps its TLS pointer, tp,
-	 * in the trapframe.
+	 * in the trapframe.  The frame that td took in the swap can have FP
+	 * on, and td would then read the guest's FP registers straight from
+	 * the CPU, so turn FP off in it: td's next use of FP traps and, with
+	 * PCB_FP_STARTED clear, starts from zero.
 	 */
+#ifdef VFP
+	vfp_reset_state(td, td->td_pcb);
+#endif
+#ifdef __riscv
+	td->td_pcb->pcb_fpflags &= ~PCB_FP_STARTED;
+	td->td_frame->tf_sstatus &= ~(SSTATUS_SD | SSTATUS_FS_MASK);
+#endif
 #ifdef __aarch64__
 	WRITE_SPECIALREG_CAP(ctpidr_el0, 0);
 	WRITE_SPECIALREG_CAP(rcsp_el0, 0);
