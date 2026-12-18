@@ -842,17 +842,23 @@ colocation_vacate_or_sleep(struct thread *td, enum colocation_trap_kind kind)
 	 * td's own code is away, so td must not keep the guest's FP registers,
 	 * TLS pointer, and Restricted registers, and needs none of its own: a
 	 * handler that runs on td takes what it needs from td's SCB, in
-	 * colocation_load_handler_state().  RISC-V keeps its TLS pointer, tp,
-	 * in the trapframe.  The frame that td took in the swap can have FP
-	 * on, and td would then read the guest's FP registers straight from
-	 * the CPU, so turn FP off in it: td's next use of FP traps and, with
-	 * PCB_FP_STARTED clear, starts from zero.
+	 * colocation_load_handler_state().  After a fault or a signal, td
+	 * returns to user mode, where a handler can run, before covacate(2)
+	 * blanks td.  On RISC-V, td's frame after the swap is a blank one, so
+	 * its tp is NULL.  FP must be off in that frame, so that td's next use
+	 * of FP traps and, with PCB_FP_STARTED clear, starts from zero.
 	 */
 #ifdef VFP
 	vfp_reset_state(td, td->td_pcb);
 #endif
 #ifdef __riscv
 	td->td_pcb->pcb_fpflags &= ~PCB_FP_STARTED;
+
+	/*
+	 * A blank frame has FP off, but a debugger that sets the home thread's
+	 * FP registers with PT_SETFPREGS while that thread sleeps turns FP on
+	 * in its frame, which the swap gives to td.
+	 */
 	td->td_frame->tf_sstatus &= ~(SSTATUS_SD | SSTATUS_FS_MASK);
 #endif
 #ifdef __aarch64__
@@ -1024,9 +1030,8 @@ colocation_switcher_onfault(struct thread *td, struct trapframe *trapframe,
  *
  *  - no code is on td, and td's own code is not waiting in coaccept().  That
  *    code is then in a cocall, which a signal cannot interrupt, or runs on
- *    another thread.  td's frame is not that code's, so the handler would
- *    run on another process's stack, or on a stack that td's code is using
- *    elsewhere.
+ *    another thread.  td's frame is blank, and the stack in td's SCB is in
+ *    use by that code, so the handler has no stack to run on.
  *
  * ast_sig() calls this on every AST, so read only the SCB fields needed, as
  * colocation_fetch_guest_cap() does.
@@ -1090,15 +1095,15 @@ colocation_handler_must_wait(struct thread *td)
 
 /*
  * Called by ast_sig() when a signal handler may run on td.  If td's own code
- * waits in coaccept(), td's trapframe is the one from its call to covacate(2):
- * the frame of the callee's first coaccept(), or another process's after a
- * send-home.  The switcher saved the state of td's code in td's SCB when the
- * code last entered it, so give the handler that code's stack pointer, FPCR,
+ * waits in coaccept(), td's trapframe is the blank one from covacate(2), and
+ * the state of td's code is in td's SCB, where the switcher saved it when the
+ * code last entered it.  So give the handler that code's stack pointer, FPCR,
  * FPSR, DDC, TLS pointer, and Restricted registers from there.
  *
- * XXX: on RISC-V, the handler gets only the stack pointer from the SCB.  The
- * SCB also holds fcsr, but colocation_set_user_state() cannot load it for the
- * current thread.
+ * XXX: on RISC-V, the handler gets only the stack pointer from the SCB.  Its
+ * tp, gp, and DDC are NULL, because the SCB does not hold them.  Its fcsr is
+ * zero: the SCB holds fcsr, but colocation_set_user_state() cannot load it for
+ * the current thread.
  */
 void
 colocation_load_handler_state(struct thread *td)
@@ -1435,6 +1440,59 @@ kern_cogetcallerpid(struct thread *td, pid_t * __capability pidp)
 	return (error);
 }
 
+/*
+ * Give td, which enters covacate(2), a user state that holds no process's
+ * registers, only what td needs to call covacate(2) again.  The state of code
+ * that waits lives in its SCB, and no code resumes from this frame, so a
+ * debugger or a core file does not show an idle callee's stack.
+ */
+static void
+colocation_blank_user_state(struct thread *td)
+{
+	struct colocation_user_state us;
+	const struct sysentvec *sv;
+	void * __capability pcc;
+	vm_offset_t covacate_pc;
+	vm_offset_t covacate_end;
+
+	sv = td->td_proc->p_sysent;
+	covacate_pc = switcher_covacate_pc(sv);
+	covacate_end = switcher_user_address(sv, switcher_coaccept,
+	    switcher_coaccept_covacate_end);
+	pcc = cheri_incoffset(switcher_code_cap(td, covacate_pc,
+	    covacate_end - covacate_pc), 4);
+
+	memset(&us, 0, sizeof(us));
+#if defined(__aarch64__)
+	/*
+	 * Keep td's interrupt mask (DAIF), in which the kernel sets D on each
+	 * return to user mode: sigreturn(2) fails unless the context that a
+	 * handler returns to has the same mask as the handler's frame.
+	 * trapframe_set_elr() below sets the C64 bit in tf_spsr, so this
+	 * assignment comes first; after the call, it would clear that bit.
+	 */
+	us.us_frame.tf_spsr = td->td_frame->tf_spsr & PSR_DAIF;
+	us.us_frame.tf_x[8] = SYS_covacate;
+	trapframe_set_elr(&us.us_frame, (uintcap_t)pcc);
+#ifdef VFP
+	us.us_vfp.vfp_fpcr = VFPCR_INIT;
+#endif
+#elif defined(__riscv)
+	us.us_frame.tf_t[0] = SYS_covacate;
+	us.us_frame.tf_sepc = (uintcap_t)pcc;
+
+	/*
+	 * Keep the bits that sigreturn(2) checks, and turn FP off, so that td's
+	 * next use of FP traps and starts from zero.
+	 */
+	us.us_frame.tf_sstatus = td->td_frame->tf_sstatus &
+	    ~(SSTATUS_SD | SSTATUS_FS_MASK);
+#else
+#error "what architecture is this?"
+#endif
+	colocation_set_user_state(td, &us);
+}
+
 int
 sys_covacate(struct thread *td, struct covacate_args *uap)
 {
@@ -1456,6 +1514,8 @@ kern_covacate(struct thread *td)
 	sv = td->td_proc->p_sysent;
 	if (TRAPF_PC(td->td_frame) != switcher_covacate_pc(sv) + 4)
 		return (EINVAL);
+
+	colocation_blank_user_state(td);
 
 	KFAIL_POINT_CODE(DEBUG_FP, colocation_covacate_pre_sleep,
 	    /* do nothing */);

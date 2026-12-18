@@ -6117,11 +6117,7 @@ CHERIBSDTEST(colocation_signal_after_two_callees,
     "Check that the signal context of a callee waiting in coaccept() holds "
     "no capability to another callee's stack, after a caller has called "
     "that callee and then this one, with no syscall in between",
-    .ct_child_func = colocation_signal_after_two_callees_child,
-    .ct_xfail_reason =
-	"A caller's syscalls can leave a callee's thread asleep in covacate(2) "
-	"on the trapframe of another callee's coaccept(), so the kernel gives "
-	"the handler that other callee's registers")
+    .ct_child_func = colocation_signal_after_two_callees_child)
 {
 	struct two_callees_reply b_reply, c_reply;
 	struct two_callees_handler_record *record;

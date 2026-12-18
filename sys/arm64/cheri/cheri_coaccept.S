@@ -109,8 +109,9 @@ SWITCHER_LABEL(switcher_coaccept_lock_end)
 	stlr	czr, SCB_CALLER_SCB(c29)
 
 	/*
-	 * If a signal interrupts covacate(2), the kernel copies the user
-	 * registers into the handler's signal frame, so zero c29 first.
+	 * A signal can arrive with the PC on the syscall instruction, before
+	 * covacate(2) has blanked the registers, and the kernel then copies
+	 * them into the handler's signal frame, so zero c29 first.
 	 * Through the capability to the SCB, the handler could read
 	 * scb_target_unsealcap, which can unseal any target and seal any
 	 * capability as a target.
@@ -122,6 +123,7 @@ SWITCHER_LABEL(switcher_coaccept_covacate)
 
 	/* Not reached: covacate(2) does not return. */
 	udf	#0
+SWITCHER_LABEL(switcher_coaccept_covacate_end)
 
 .Lhave_caller:
 	/*

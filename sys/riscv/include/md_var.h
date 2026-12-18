@@ -64,6 +64,7 @@ extern	char	switcher_coaccept_copy_end[];
 extern	char	switcher_coaccept_callee_onfault[];
 extern	char	switcher_coaccept_caller_onfault[];
 extern	char	switcher_coaccept_covacate[];
+extern	char	switcher_coaccept_covacate_end[];
 extern	int	szswitcher_coaccept;
 extern u_long elf_hwcap;
 extern register_t mvendorid;
