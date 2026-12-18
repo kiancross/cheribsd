@@ -58,6 +58,7 @@
 #include <kvm.h>
 #include <libprocstat.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -4231,6 +4232,114 @@ CHERIBSDTEST(colocation_signal_after_deeper_coaccept,
 
 	CHERIBSDTEST_VERIFY2(reply.canary_intact,
 	    "the handler overwrote the callee's waiting frame");
+
+	cheribsdtest_success();
+}
+
+#define	COLOCATION_HANDLER_ROUNDING_MODE_SERVICE			\
+	"colocation_handler_rounding_mode"
+
+struct handler_rounding_mode_result {
+	atomic_bool	done;
+	int		in_handler;
+	int		after_siglongjmp;
+};
+
+static struct handler_rounding_mode_result handler_rounding_mode_result;
+static sigjmp_buf handler_rounding_mode_env;
+
+static void
+handler_rounding_mode_handler(int sig __unused)
+{
+
+	handler_rounding_mode_result.in_handler = fegetround();
+	siglongjmp(handler_rounding_mode_env, 1);
+}
+
+static void __dead2
+handler_rounding_mode_callee(void)
+{
+	struct handler_rounding_mode_result *resultp;
+	intcap_t buf = 0;
+
+	if (signal(SIGUSR1, handler_rounding_mode_handler) == SIG_ERR)
+		err(EX_OSERR, "signal");
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_HANDLER_ROUNDING_MODE_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	/*
+	 * sigsetjmp() makes a system call, so it comes before the first
+	 * coaccept().  A system call after that would give the callee's thread
+	 * the mode set below.
+	 */
+	if (sigsetjmp(handler_rounding_mode_env, 1) != 0) {
+		handler_rounding_mode_result.after_siglongjmp = fegetround();
+		atomic_store(&handler_rounding_mode_result.done, true);
+		for (;;)
+			pause();
+	}
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	if (fesetround(FE_DOWNWARD) != 0)
+		errx(EX_SOFTWARE, "fesetround");
+
+	resultp = &handler_rounding_mode_result;
+	if (coaccept(NULL, &resultp, sizeof(resultp), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "second coaccept returned");
+}
+
+CHERIBSDTEST(colocation_handler_rounding_mode,
+    "Check that a signal handler of a callee waiting in coaccept() has the "
+    "callee's rounding mode, and that the callee keeps that mode when the "
+    "handler leaves with siglongjmp(3)",
+    .ct_child_func = handler_rounding_mode_callee,
+    .ct_xfail_reason =
+	"The handler of an idle callee runs with the rounding mode that the "
+	"callee had in its first coaccept()")
+{
+	struct handler_rounding_mode_result *result;
+	void *target;
+	intcap_t buf = 0;
+	time_t deadline;
+	pid_t callee;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_HANDLER_ROUNDING_MODE_SERVICE,
+	    callee);
+
+	cocall_or_fail(target, &buf, sizeof(buf), &result, sizeof(result));
+
+	if (kill(callee, SIGUSR1) != 0)
+		cheribsdtest_failure_err("kill");
+
+	deadline = time(NULL) + 5;
+	while (!atomic_load(&result->done)) {
+		if (time(NULL) >= deadline)
+			cheribsdtest_failure_errx("the callee's handler did "
+			    "not finish within 5 seconds");
+		usleep(1000);
+	}
+
+	CHERIBSDTEST_VERIFY2(result->in_handler == FE_DOWNWARD,
+	    "the rounding mode in the handler is %#x, expected %#x",
+	    result->in_handler, FE_DOWNWARD);
+	CHERIBSDTEST_VERIFY2(result->after_siglongjmp == FE_DOWNWARD,
+	    "the rounding mode after siglongjmp() is %#x, expected %#x",
+	    result->after_siglongjmp, FE_DOWNWARD);
 
 	cheribsdtest_success();
 }
