@@ -82,7 +82,7 @@
 #define	COCALL_OFFSET(x)	((x) - switcher_cocall)
 
 #if !__has_feature(capabilities)
-#define	colocation_trap_in_switcher(t, f, s)
+#define	colocation_debug_switcher_trap(t, f, s)
 #endif
 
 #ifdef DDB
@@ -114,15 +114,14 @@ static void db_show_frame_td(struct thread *, struct trapframe *);
 #endif
 
 static bool
-switcher_onfault(struct thread *td, struct trapframe *tf, const char *msg,
-    int error)
+switcher_onfault(struct thread *td, struct trapframe *tf, int error)
 {
 #if __has_feature(capabilities)
 	const struct sysentvec *sv;
 	vm_offset_t addr, offset;
 	int onfault;
 
-	if (!colocation_trap_in_switcher(td, tf, msg))
+	if (!colocation_pc_in_switcher(td, tf))
 		return (false);
 
 	sv = td->td_proc->p_sysent;
@@ -478,8 +477,9 @@ skip_pmap:
 	error = vm_fault_trap(map, va, ftype, VM_FAULT_NORMAL, &sig, &ucode);
 	if (error != KERN_SUCCESS) {
 		if (usermode) {
-			if (!switcher_onfault(td, frame, "bad page fault",
-			    EFAULT))
+			colocation_debug_switcher_trap(td, frame,
+			    "bad page fault");
+			if (!switcher_onfault(td, frame, EFAULT))
 				call_trapsignal(td, sig, ucode, stval,
 				    frame->tf_scause & SCAUSE_CODE, 0);
 		} else {
@@ -660,7 +660,8 @@ do_trap_user(struct trapframe *frame)
 	case SCAUSE_LOAD_ACCESS_FAULT:
 	case SCAUSE_STORE_ACCESS_FAULT:
 	case SCAUSE_INST_ACCESS_FAULT:
-		if (!switcher_onfault(td, frame, "load/store fault", EFAULT))
+		colocation_debug_switcher_trap(td, frame, "load/store fault");
+		if (!switcher_onfault(td, frame, EFAULT))
 			call_trapsignal(td, SIGBUS, BUS_ADRERR, frame->tf_sepc,
 			    exception, 0);
 		userret(td, frame);
@@ -700,13 +701,14 @@ do_trap_user(struct trapframe *frame)
 			pcb->pcb_fpflags |= PCB_FP_STARTED;
 			break;
 		}
-		colocation_trap_in_switcher(td, frame, "illegal instruction");
+		colocation_debug_switcher_trap(td, frame,
+		    "illegal instruction");
 		call_trapsignal(td, SIGILL, ILL_ILLTRP, frame->tf_sepc,
 		    exception, 0);
 		userret(td, frame);
 		break;
 	case SCAUSE_BREAKPOINT:
-		colocation_trap_in_switcher(td, frame, "breakpoint");
+		colocation_debug_switcher_trap(td, frame, "breakpoint");
 		call_trapsignal(td, SIGTRAP, TRAP_BRKPT, frame->tf_sepc,
 		    exception, 0);
 		userret(td, frame);
@@ -715,7 +717,8 @@ do_trap_user(struct trapframe *frame)
 	case SCAUSE_CHERI:
 		if (log_user_cheri_exceptions)
 			dump_cheri_exception(frame);
-		if (!switcher_onfault(td, frame, "cheri fault", EPROT)) {
+		colocation_debug_switcher_trap(td, frame, "cheri fault");
+		if (!switcher_onfault(td, frame, EPROT)) {
 			/*
 			 * User accesses to invalid addresses in a compat64
 			 * process raise SIGSEGV under a non-CHERI kernel via
