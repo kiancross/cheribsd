@@ -4090,6 +4090,151 @@ CHERIBSDTEST(colocation_signal_in_coaccept,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_DEEPER_COACCEPT_SERVICE	"colocation_deeper_coaccept"
+
+/*
+ * Large enough that a signal frame pushed anywhere in the callee's waiting
+ * frame lands on it.
+ */
+#define	DEEPER_COACCEPT_CANARY_SIZE	16384
+#define	DEEPER_COACCEPT_CANARY_BYTE	0xa5
+
+struct deeper_coaccept_reply {
+	atomic_bool	*handled;
+	bool		 canary_intact;
+};
+
+static atomic_bool deeper_coaccept_handled;
+
+static void
+deeper_coaccept_handler(int sig __unused)
+{
+
+	atomic_store(&deeper_coaccept_handled, true);
+}
+
+/*
+ * Waits in coaccept() with a canary on the stack, and replies to each cocall
+ * with whether the canary is intact.
+ */
+static void __dead2 __noinline
+deeper_coaccept_wait(void)
+{
+	volatile char canary[DEEPER_COACCEPT_CANARY_SIZE];
+	struct deeper_coaccept_reply reply;
+	intcap_t buf = 0;
+	size_t i;
+
+	for (i = 0; i < sizeof(canary); i++)
+		canary[i] = DEEPER_COACCEPT_CANARY_BYTE;
+
+	/* A signal frame can land on reply too, so fill it in each time. */
+	for (;;) {
+		reply.handled = &deeper_coaccept_handled;
+		reply.canary_intact = true;
+		for (i = 0; i < sizeof(canary); i++) {
+			if (canary[i] != DEEPER_COACCEPT_CANARY_BYTE)
+				reply.canary_intact = false;
+		}
+
+		if (coaccept(NULL, &reply, sizeof(reply), &buf,
+		    sizeof(buf)) < 0)
+			err(EX_OSERR, "coaccept");
+	}
+}
+
+static void __dead2
+deeper_coaccept_callee(void)
+{
+	intcap_t buf = 0;
+
+	if (signal(SIGUSR1, deeper_coaccept_handler) == SIG_ERR)
+		err(EX_OSERR, "signal");
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_DEEPER_COACCEPT_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	/*
+	 * The thread sleeps in covacate(2) only in this first coaccept().  The
+	 * later ones wait in the switcher, from a deeper frame.
+	 */
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	deeper_coaccept_wait();
+}
+
+/*
+ * Under c18n, rtld runs the handler in its compartment, on the stack top that
+ * rtld's stack lookup table records for that compartment, which the deeper
+ * call to coaccept() updated.  The canary then survives even when the kernel
+ * gives the handler a stale stack pointer.
+ */
+#ifdef CHERIBSD_C18N_TESTS
+#define	DEEPER_COACCEPT_XFAIL	NULL
+#else
+#define	DEEPER_COACCEPT_XFAIL						\
+	"The handler of an idle callee runs on the stack pointer of "	\
+	"the callee's first coaccept()"
+#endif
+
+/*
+ * A signal to an idle callee runs its handler on the callee's own thread,
+ * which sleeps in covacate(2) from the callee's first coaccept().  The
+ * callee's code now waits in a later coaccept(), from a deeper frame.
+ *
+ * Property under test: the handler's stack lies below the frame of the
+ * coaccept() in which the callee's code waits, so the handler leaves that
+ * frame intact.
+ */
+CHERIBSDTEST(colocation_signal_after_deeper_coaccept,
+    "Check that a signal handler of a callee waiting in coaccept() leaves "
+    "the callee's stack intact when the callee's first coaccept() was in a "
+    "shallower frame",
+    .ct_child_func = deeper_coaccept_callee,
+    .ct_xfail_reason = DEEPER_COACCEPT_XFAIL)
+{
+	struct deeper_coaccept_reply reply;
+	intcap_t buf = 0;
+	void *target;
+	pid_t callee;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_DEEPER_COACCEPT_SERVICE, callee);
+
+	/* This cocall moves the callee's code into the deeper frame. */
+	cocall_or_fail(target, &buf, sizeof(buf), &reply, sizeof(reply));
+
+	while (!is_asleep_in(callee, "covacate"))
+		usleep(1000);
+
+	if (kill(callee, SIGUSR1) != 0)
+		cheribsdtest_failure_err("kill");
+
+	while (!atomic_load(reply.handled))
+		usleep(1000);
+
+	/* Wait until the handler has returned. */
+	while (!is_asleep_in(callee, "covacate"))
+		usleep(1000);
+
+	cocall_or_fail(target, &buf, sizeof(buf), &reply, sizeof(reply));
+
+	CHERIBSDTEST_VERIFY2(reply.canary_intact,
+	    "the handler overwrote the callee's waiting frame");
+
+	cheribsdtest_success();
+}
+
 #if defined(__aarch64__)
 #define	COLOCATION_SWITCHER_JUMP_SERVICE	"colocation_switcher_jump"
 
