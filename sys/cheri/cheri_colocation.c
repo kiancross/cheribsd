@@ -465,26 +465,105 @@ colocation_thread_exit(struct thread *td)
 	td->td_scb = NULL;
 }
 
-#ifdef __aarch64__
 /*
- * Copy the guest's CTPIDR_EL0 and Restricted registers from the CPU to
- * hometd's pcb.  The pcb holds the values that hometd went to sleep with,
- * which are those of the code it last ran: another process's, if hometd last
- * hosted a guest, and otherwise the guest's own from before its code left
- * (under c18n, its compartment stack pointer can have moved since).
+ * The user state of a process's code: the registers that the kernel saves for
+ * that code when the code enters the kernel.  Every move that the kernel makes
+ * of code from one thread to another goes through colocation_get_user_state()
+ * and colocation_set_user_state(), so that a new piece needs adding only here.
+ *
+ * The switcher does not switch CTPIDRRO_EL0 or CID_EL0, so a guest runs with
+ * its runner's, and they stay with the thread.
+ */
+struct colocation_user_state {
+	struct trapframe	us_frame;
+#ifdef VFP
+	struct vfpstate		us_vfp;
+#endif
+#ifdef __aarch64__
+	uintcap_t		us_tls;		/* CTPIDR_EL0 */
+	uintcap_t		us_rcsp;	/* RCSP_EL0 */
+	uintcap_t		us_rctpidr;	/* RCTPIDR_EL0 */
+	uintcap_t		us_rddc;	/* RDDC_EL0 */
+#endif
+	/* XXX: RISC-V's FP registers are missing. */
+};
+
+/*
+ * Read the user state of td's code.  td is the current thread, so that state
+ * can still be in the CPU's registers.
  */
 static void
-colocation_send_sysregs_home(struct thread *hometd)
+colocation_get_user_state(struct thread *td, struct colocation_user_state *us)
 {
-	struct pcb *homepcb;
 
-	homepcb = hometd->td_pcb;
-	homepcb->pcb_tpidr_el0 = READ_SPECIALREG_CAP(ctpidr_el0);
-	homepcb->pcb_rcsp_el0 = READ_SPECIALREG_CAP(rcsp_el0);
-	homepcb->pcb_rctpidr_el0 = READ_SPECIALREG_CAP(rctpidr_el0);
-	homepcb->pcb_rddc_el0 = READ_SPECIALREG_CAP(rddc_el0);
+	KASSERT(td == curthread, ("%s: td %p is not curthread", __func__, td));
+
+	us->us_frame = *td->td_frame;
+
+#ifdef VFP
+	KASSERT((td->td_pcb->pcb_fpflags & PCB_FP_SVEVALID) == 0,
+	    ("%s: td %p has SVE state, which the user state leaves out",
+	    __func__, td));
+
+	/*
+	 * The kernel saves FP state lazily, so td's state may still be in the
+	 * registers rather than in the pcb that the copy reads.
+	 */
+	vfp_save_state(td, td->td_pcb);
+	us->us_vfp = *td->td_pcb->pcb_fpusaved;
+#endif
+
+#ifdef __aarch64__
+	us->us_tls = READ_SPECIALREG_CAP(ctpidr_el0);
+	us->us_rcsp = READ_SPECIALREG_CAP(rcsp_el0);
+	us->us_rctpidr = READ_SPECIALREG_CAP(rctpidr_el0);
+	us->us_rddc = READ_SPECIALREG_CAP(rddc_el0);
+#endif
 }
 
+/*
+ * Give td the user state us.  td is asleep and has switched out, so its state
+ * is all in memory, and the thread lock keeps it asleep.
+ */
+static void
+colocation_set_user_state(struct thread *td,
+    const struct colocation_user_state *us)
+{
+	struct pcb *pcb;
+
+	THREAD_LOCK_ASSERT(td, MA_OWNED);
+	KASSERT(TD_IS_SLEEPING(td),
+	    ("%s: td %p has not switched out", __func__, td));
+
+	pcb = td->td_pcb;
+	*td->td_frame = us->us_frame;
+
+#ifdef VFP
+	KASSERT((pcb->pcb_fpflags & PCB_FP_SVEVALID) == 0,
+	    ("%s: td %p has SVE state, which the user state leaves out",
+	    __func__, td));
+
+	*pcb->pcb_fpusaved = us->us_vfp;
+
+	/*
+	 * td's old FP values may still be in the registers of the CPU where td
+	 * last used FP.  As an optimisation, vfp_restore_state_common() keeps
+	 * those registers, rather than reloading from the pcb, if td next uses
+	 * FP on that CPU before any other thread does.  The new values would
+	 * then be lost.  UINT_MAX matches no CPU and so forces the reload.
+	 */
+	pcb->pcb_vfpcpu = UINT_MAX;
+#endif
+
+#ifdef __aarch64__
+	pcb->pcb_tpidr_el0 = us->us_tls;
+	pcb->pcb_rcsp_el0 = us->us_rcsp;
+	pcb->pcb_rctpidr_el0 = us->us_rctpidr;
+	pcb->pcb_rddc_el0 = us->us_rddc;
+#endif
+}
+
+#ifdef __aarch64__
 /*
  * Restore the TLS pointer and the Restricted registers of td's own code, which
  * the switcher saved in td's SCB when that code last entered it.  td has just
@@ -507,63 +586,6 @@ colocation_restore_own_sysregs(struct thread *td)
 }
 #endif
 
-#ifdef VFP
-/*
- * Copy the userspace FP state of runnertd, the current thread, to hometd.
- */
-static void
-colocation_send_fpstate_home(struct thread *runnertd, struct thread *hometd)
-{
-
-	THREAD_LOCK_ASSERT(hometd, MA_OWNED);
-	KASSERT(TD_IS_SLEEPING(hometd),
-	    ("%s: home td %p has not switched out", __func__, hometd));
-	KASSERT((runnertd->td_pcb->pcb_fpflags & PCB_FP_SVEVALID) == 0 &&
-	    (hometd->td_pcb->pcb_fpflags & PCB_FP_SVEVALID) == 0,
-	    ("%s: a thread has SVE state, which the copy does not include",
-	    __func__));
-
-	/*
-	 * The kernel saves FP state lazily, so runnertd's state may still be in
-	 * the registers rather than in the pcb that the copy reads.
-	 */
-	vfp_save_state(runnertd, runnertd->td_pcb);
-
-	*hometd->td_pcb->pcb_fpusaved = *runnertd->td_pcb->pcb_fpusaved;
-
-	/*
-	 * hometd's old FP values may still be in the registers of the CPU where
-	 * hometd last used FP.  As an optimisation, vfp_restore_state_common()
-	 * keeps those registers, rather than reloading from the pcb, if hometd
-	 * next uses FP on that CPU before any other thread does.  The copied
-	 * values would then be lost.  UINT_MAX matches no CPU and so forces the
-	 * reload.
-	 */
-	hometd->td_pcb->pcb_vfpcpu = UINT_MAX;
-}
-#endif
-
-/*
- * Send the guest's user state that is stored outside the trapframe to hometd:
- * its FP state and, on arm64, CTPIDR_EL0 and the Restricted registers.
- * runnertd's own code needs nothing back, as that code returns to runnertd only
- * through a later vacate, which brings its state with it.
- */
-static void
-colocation_send_pcb_state_home(struct thread *runnertd, struct thread *hometd)
-{
-
-	/* RISC-V keeps its TLS pointer, tp, in the trapframe. */
-#ifdef __aarch64__
-	colocation_send_sysregs_home(hometd);
-#endif
-
-	/* XXX: RISC-V leaves the guest's FP registers behind. */
-#ifdef VFP
-	colocation_send_fpstate_home(runnertd, hometd);
-#endif
-}
-
 /*
  * Send the code of td's guest home, so that the syscall the guest is making, or
  * the instruction that faulted or that a signal interrupted, runs on its home
@@ -585,9 +607,9 @@ static bool
 colocation_vacate(struct thread *td,
     struct switchercb * __capability guestcap, enum colocation_trap_kind kind)
 {
+	struct colocation_user_state guest;
 	struct switchercb * __capability tdcap;
 	struct thread *hometd;
-	struct trapframe hometrapframe;
 	bool queued;
 	bool retry_at_once;
 	bool vacant;
@@ -626,10 +648,9 @@ colocation_vacate(struct thread *td,
 	 *  - hometd's trapframe must not be in use.  A running hometd can
 	 *    change its trapframe, so the copy taken here could then be stale.
 	 *
-	 *  - On arm64, hometd's FP state and its CTPIDR_EL0 and Restricted
-	 *    registers must be saved in its pcb, where
-	 *    colocation_send_pcb_state_home() overwrites them.  Until hometd
-	 *    switches out, they can still be in the CPU's registers.
+	 *  - hometd's user state outside its trapframe must be saved in its
+	 *    pcb, where colocation_set_user_state() overwrites it.  Until
+	 *    hometd switches out, it can still be in the CPU's registers.
 	 *
 	 *  - The wakeup below must reach hometd.  If hometd had entered
 	 *    covacate(2) but were not yet asleep, the wakeup would come before
@@ -666,11 +687,9 @@ colocation_vacate(struct thread *td,
 		return (false);
 	}
 
-	colocation_send_pcb_state_home(td, hometd);
-
-	memcpy(&hometrapframe, hometd->td_frame, sizeof(struct trapframe));
-	memcpy(hometd->td_frame, td->td_frame, sizeof(struct trapframe));
-	memcpy(td->td_frame, &hometrapframe, sizeof(struct trapframe));
+	colocation_get_user_state(td, &guest);
+	memcpy(td->td_frame, hometd->td_frame, sizeof(struct trapframe));
+	colocation_set_user_state(hometd, &guest);
 
 	/*
 	 * covacate(2) returns ERESTART, which moves hometd's PC back 4 bytes,
