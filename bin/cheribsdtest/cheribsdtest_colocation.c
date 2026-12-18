@@ -44,6 +44,7 @@
 #include <sys/procdesc.h>
 #include <sys/queue.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <sys/user.h>
@@ -5753,6 +5754,20 @@ CHERIBSDTEST(colocation_reentrant_coaccept,
 	if (buf != EINVAL)
 		cheribsdtest_failure_errx("handler's coaccept gave errno %jd, "
 		    "expected EINVAL", (intmax_t)buf);
+
+	cheribsdtest_success();
+}
+
+CHERIBSDTEST(colocation_direct_covacate,
+    "Check that covacate(2) fails unless the coaccept switcher calls it",
+    .ct_xfail_reason = "covacate(2) accepts any caller")
+{
+	if (syscall(SYS_covacate) != -1)
+		cheribsdtest_failure_errx("covacate(2) returned");
+
+	if (errno != EINVAL)
+		cheribsdtest_failure_errx("covacate(2) failed with errno %d, "
+		    "expected EINVAL", errno);
 
 	cheribsdtest_success();
 }
