@@ -480,7 +480,7 @@ ATF_TC_BODY(cocall_callee_abort_h, tc)
 	ATF_REQUIRE_EQ(error, 0);
 	buf = 1;
 	received = cocall(lookedup, &buf, sizeof(buf), &buf, sizeof(buf));
-	ATF_REQUIRE(received >= 0);
+	ATF_REQUIRE_ERRNO(ENOLINK, received == -1);
 	ATF_REQUIRE_EQ(buf, 1);
 }
 
@@ -787,7 +787,7 @@ ATF_TC_BODY(cocall_proxy_abort_h, tc)
 
 		buf = 2;
 		received = cocall(lookedup, &buf, sizeof(buf), &buf, sizeof(buf));
-		ATF_REQUIRE_EQ(received, sizeof(buf));
+		ATF_REQUIRE_ERRNO(ENOLINK, received == -1);
 		ATF_REQUIRE_EQ(buf, 2);
 
 		buf = 4;
