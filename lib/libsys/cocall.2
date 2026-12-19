@@ -134,7 +134,7 @@ Basic usage example:
 	if (error != 0)
 		err(1, "colookup");
 
-	memset(buf, 0, sizeof(buf);
+	memset(buf, 0, sizeof(buf));
 
 	received = cocall(lookedup, buf, sizeof(buf), buf, sizeof(buf));
 	if (received < 0)
