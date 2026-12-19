@@ -312,6 +312,89 @@ CHERIBSDTEST(colocation_coexecve_small_stack,
 }
 #endif
 
+#define	COEXECVE_FAILURES_PROGRAM	"/usr/bin/true"
+
+/*
+ * Makes more failing coexecve(2) calls than the kernel has exec argument
+ * buffers, and then execs COEXECVE_FAILURES_PROGRAM.  The calls are of two
+ * kinds: to a process that has exited (ESRCH), and to the parent with a capv,
+ * which coexecvec(2) refuses because the parent's vmspace is not the child's
+ * (EPROT).  Each call copies its arguments into a buffer before it looks up
+ * the target.  A purecap kernel has 2 * ncpu + 4 buffers and a hybrid one
+ * 8 * ncpu, so 8 * ncpu + 1 calls of each kind would use them all up if a
+ * failing call kept its buffer.
+ */
+static void
+coexecve_failures_child(void)
+{
+	char *child_argv[] = {
+		__DECONST(char *, COEXECVE_FAILURES_PROGRAM), NULL
+	};
+	void *capv[] = { NULL };
+	long calls, i;
+	pid_t exited;
+
+	exited = fork();
+	if (exited == -1)
+		err(EX_OSERR, "fork");
+
+	if (exited == 0)
+		_exit(0);
+
+	if (waitpid(exited, NULL, 0) == -1)
+		err(EX_OSERR, "waitpid");
+
+	calls = 8 * sysconf(_SC_NPROCESSORS_CONF) + 1;
+	for (i = 0; i < calls; i++) {
+		if (coexecve(exited, COEXECVE_FAILURES_PROGRAM, child_argv,
+		    NULL) != -1 || errno != ESRCH)
+			errx(EX_SOFTWARE, "coexecve to an exited process did "
+			    "not fail with ESRCH");
+	}
+
+	for (i = 0; i < calls; i++) {
+		if (coexecvec(0, COEXECVE_FAILURES_PROGRAM, child_argv, NULL,
+		    capv, nitems(capv)) != -1 || errno != EPROT)
+			errx(EX_SOFTWARE, "coexecvec with a capv into another "
+			    "vmspace did not fail with EPROT");
+	}
+
+	execve(COEXECVE_FAILURES_PROGRAM, child_argv, NULL);
+	err(EX_OSERR, "execve");
+}
+
+/*
+ * Once every buffer has leaked, each exec and each coexecve(2) call sleeps in
+ * the kernel for ever and cannot be killed.  The calls and the exec therefore
+ * run in a child, so that cheribsdtest can still end the test process when
+ * the test times out.
+ *
+ * Property under test: after the failing calls, the child's execve(2)
+ * succeeds, so the child exits with status 0.
+ */
+CHERIBSDTEST(colocation_coexecve_failures_then_exec,
+    "Check that coexecve(2) calls that fail before the exec leave execve(2) "
+    "working",
+    .ct_check_skip = skip_known_panic)
+{
+	pid_t child;
+	int status;
+
+	child = fork();
+	if (child == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (child == 0)
+		coexecve_failures_child();
+
+	if (waitpid(child, &status, 0) == -1)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "child ended with status 0x%x", status);
+	cheribsdtest_success();
+}
+
 /*
  * colocation_coaccept - test runner, forks and
  * coexecs a child, and then waits for the child to register
