@@ -308,7 +308,6 @@ ATF_TC_BODY(cocall_bad_caller_buf, tc)
 	char *name;
 	intcap_t buf;
 	pid_t pid, pid2;
-	ssize_t received;
 	int error;
 
 	name = random_string();
@@ -322,13 +321,15 @@ ATF_TC_BODY(cocall_bad_caller_buf, tc)
 		ATF_REQUIRE_EQ(error, 0);
 
 		buf = 42;
-		for (;;) {
-			received = coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf));
-			ATF_REQUIRE_EQ(received, -1);
-			ATF_REQUIRE_EQ(errno, EFAULT);
-			ATF_REQUIRE_EQ(buf, 42);
-		}
-		atf_tc_fail("You're not supposed to be here");
+		coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf));
+
+		/*
+		 * The callee never receives the call, so coaccept() does not
+		 * return.  If it does, exit rather than reply: the caller's
+		 * input buffer is invalid too, so a reply would also fail the
+		 * caller's cocall() with EPROT.
+		 */
+		_exit(EXIT_FAILURE);
 	}
 
 	pid2 = atf_utils_fork();
@@ -360,7 +361,7 @@ ATF_TC_BODY(cocall_bad_caller_buf_h, tc)
 	error = colookup(arg, &lookedup);
 	ATF_REQUIRE_EQ(error, 0);
 	received = cocall(lookedup, (void *)16, 16, (void *)48, 16);
-	ATF_REQUIRE(received >= 0 || (received == -1 && errno == EPROT));
+	ATF_REQUIRE_ERRNO(EPROT, received == -1);
 }
 
 ATF_TC_WITHOUT_HEAD(cocall_bad_callee_buf);
