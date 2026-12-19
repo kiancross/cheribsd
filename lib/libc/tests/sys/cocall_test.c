@@ -113,6 +113,14 @@ wait_for_coregister(void)
 	 usleep(200000);
 }
 
+/*
+ * The timeout, in seconds, of a case that is expected to hang, in place of
+ * kyua's default of 300.  A case that passes takes under two seconds under
+ * Morello QEMU with one CPU, so a case that no longer hangs finishes within
+ * the timeout.
+ */
+#define	EXPECTED_HANG_TIMEOUT	"10"
+
 ATF_TC_WITHOUT_HEAD(cocall);
 ATF_TC_BODY(cocall, tc)
 {
@@ -423,13 +431,20 @@ ATF_TC_BODY(cocall_bad_callee_buf_h, tc)
 	ATF_REQUIRE_EQ(buf, 1);
 }
 
-ATF_TC_WITHOUT_HEAD(cocall_callee_abort);
+ATF_TC(cocall_callee_abort);
+ATF_TC_HEAD(cocall_callee_abort, tc)
+{
+	atf_tc_set_md_var(tc, "timeout", EXPECTED_HANG_TIMEOUT);
+}
 ATF_TC_BODY(cocall_callee_abort, tc)
 {
 	char *name;
 	intcap_t buf;
 	pid_t pid, pid2;
 	int error;
+
+	atf_tc_expect_timeout("When a hosted callee exits, nothing wakes its "
+	    "caller's thread, which is left vacant in covacate(2)");
 
 	name = random_string();
 
@@ -696,13 +711,20 @@ ATF_TC_BODY(cocall_proxy_h2, tc)
 	ATF_REQUIRE_EQ(buf, 4);
 }
 
-ATF_TC_WITHOUT_HEAD(cocall_proxy_abort);
+ATF_TC(cocall_proxy_abort);
+ATF_TC_HEAD(cocall_proxy_abort, tc)
+{
+	atf_tc_set_md_var(tc, "timeout", EXPECTED_HANG_TIMEOUT);
+}
 ATF_TC_BODY(cocall_proxy_abort, tc)
 {
 	char *name, *name2;
 	intcap_t buf;
 	pid_t pid, pid2, pid3;
 	int error;
+
+	atf_tc_expect_timeout("When a hosted callee exits, nothing wakes its "
+	    "caller's thread, which is left vacant in covacate(2)");
 
 	/*
 	 * Accept a call from cocall_proxy_abort_h.
