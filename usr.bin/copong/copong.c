@@ -54,7 +54,7 @@ usage(void)
 int
 main(int argc, char **argv)
 {
-	char inout[BUFSIZ];
+	char inout[BUFSIZ] __aligned(16);
 	void * __capability cookie;
 	void * __capability *lookedup;
 	char *registered, *tmp;
