@@ -382,7 +382,7 @@ ATF_TC_BODY(cocall_bad_callee_buf, tc)
 
 		for (;;) {
 			error = coaccept(NULL, (void *)16, 16, (void *)48, 16);
-			ATF_REQUIRE_EQ(error, 0);
+			ATF_REQUIRE_ERRNO(EPROT, error == -1);
 		}
 		atf_tc_fail("You're not supposed to be here");
 	}
@@ -418,7 +418,7 @@ ATF_TC_BODY(cocall_bad_callee_buf_h, tc)
 	ATF_REQUIRE_EQ(error, 0);
 	buf = 1;
 	received = cocall(lookedup, &buf, sizeof(buf), &buf, sizeof(buf));
-	ATF_REQUIRE(received >= 0 || (received  == -1 && errno == EPROT));
+	ATF_REQUIRE_ERRNO(ECONNRESET, received == -1);
 	ATF_REQUIRE_EQ(buf, 1);
 }
 
