@@ -374,8 +374,7 @@ coexecve_failures_child(void)
  */
 CHERIBSDTEST(colocation_coexecve_failures_then_exec,
     "Check that coexecve(2) calls that fail before the exec leave execve(2) "
-    "working",
-    .ct_check_skip = skip_known_panic)
+    "working")
 {
 	pid_t child;
 	int status;

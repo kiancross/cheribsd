@@ -290,8 +290,10 @@ kern_coexecvec(struct thread *td, pid_t pid, const char * __capability fname,
 		error = colocation_parent(td, &cop);
 	else
 		error = pget(pid, PGET_NOTWEXIT | PGET_HOLD | PGET_CANCOLOCATE, &cop);
-	if (error != 0)
+	if (error != 0) {
+		exec_free_args(&args);
 		goto out;
+	}
 
 	if (capv != NULL) {
 		if (td->td_proc->p_vmspace != cop->p_vmspace) {
@@ -300,6 +302,7 @@ kern_coexecvec(struct thread *td, pid_t pid, const char * __capability fname,
 			 */
 			error = EPROT;
 			PRELE(cop);
+			exec_free_args(&args);
 			goto out;
 		}
 	}
