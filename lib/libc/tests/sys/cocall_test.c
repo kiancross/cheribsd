@@ -252,12 +252,19 @@ ATF_TC_BODY(cocall_cookie_h, tc)
 	ATF_REQUIRE_EQ(buf, 2);
 }
 
-ATF_TC_WITHOUT_HEAD(cocall_eagain);
+ATF_TC(cocall_eagain);
+ATF_TC_HEAD(cocall_eagain, tc)
+{
+	atf_tc_set_md_var(tc, "timeout", EXPECTED_HANG_TIMEOUT);
+}
 ATF_TC_BODY(cocall_eagain, tc)
 {
 	char *name;
 	pid_t pid, pid2;
 	int error;
+
+	atf_tc_expect_timeout("cocall() in libsys retries EAGAIN, so the "
+	    "caller waits for a callee that never calls coaccept(2)");
 
 	name = random_string();
 
