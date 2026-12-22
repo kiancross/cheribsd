@@ -3683,6 +3683,206 @@ CHERIBSDTEST(colocation_signal_in_coaccept,
 	cheribsdtest_success();
 }
 
+#if defined(__aarch64__)
+#define	COLOCATION_SWITCHER_JUMP_SERVICE	"colocation_switcher_jump"
+
+#define	SWITCHER_JUMP_WAIT_SEC	5
+
+static void *
+switcher_entry(void)
+{
+	void *code, *scbcap;
+
+	if (_cosetup(COSETUP_COACCEPT, &code, &scbcap) != 0)
+		err(EX_OSERR, "_cosetup");
+
+	return (code);
+}
+
+/*
+ * Runs as callee B, which jumps to target while it serves a cocall, or as B's
+ * caller A.
+ */
+static void __dead2
+switcher_jump_child(void *target)
+{
+	intcap_t buf = 0;
+	void *callee;
+
+	if (coregister_wins(COLOCATION_SWITCHER_JUMP_SERVICE)) {
+		/* This process is callee B. */
+		if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+			err(EX_OSERR, "coaccept");
+
+		/*
+		 * B has made no syscall since A's cocall, so its code is still
+		 * on TA and faults there.
+		 */
+		__asm__ __volatile__ ("br %0" : : "C" (target));
+		__unreachable();
+	}
+
+	callee = child_wait_for_service(COLOCATION_SWITCHER_JUMP_SERVICE);
+
+	/* The result does not matter, because B does not reply. */
+	(void)cocall(callee, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	/* The test process kills A. */
+	for (;;)
+		pause();
+}
+
+/*
+ *	A>B	=> {TA->B, (A)}
+ *	B jumps to the switcher and faults
+ *
+ * Property under test: the fault ends B, and A lives on.
+ */
+static void
+switcher_jump_test(void)
+{
+	time_t deadline;
+	pid_t callee, caller, callee_waited, caller_waited;
+	int callee_status, caller_status;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	(void)wait_for_service(COLOCATION_SWITCHER_JUMP_SERVICE, callee);
+
+	caller = fork();
+	if (caller == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (caller == 0)
+		cheribsdtest_coexec_child();
+
+	/*
+	 * WNOWAIT leaves the callee a zombie, so its pid cannot be reused
+	 * before the atexit handler from wait_for_service() sends it SIGKILL.
+	 */
+	deadline = time(NULL) + SWITCHER_JUMP_WAIT_SEC;
+	do {
+		usleep(1000);
+
+		callee_waited = waitpid(callee, &callee_status,
+		    WNOHANG | WNOWAIT);
+		if (callee_waited == -1)
+			cheribsdtest_failure_err("waitpid");
+
+		caller_waited = waitpid(caller, &caller_status, WNOHANG);
+		if (caller_waited == -1)
+			cheribsdtest_failure_err("waitpid");
+	} while (callee_waited == 0 && caller_waited == 0 &&
+	    time(NULL) < deadline);
+
+	CHERIBSDTEST_VERIFY2(caller_waited == 0,
+	    "the callee's jump ended the caller: caller status 0x%x",
+	    caller_status);
+
+	CHERIBSDTEST_VERIFY2(callee_waited == callee,
+	    "neither process ended within %d seconds", SWITCHER_JUMP_WAIT_SEC);
+
+	CHERIBSDTEST_VERIFY2(WIFSIGNALED(callee_status) &&
+	    WTERMSIG(callee_status) == SIGPROT,
+	    "callee status 0x%x, expected SIGPROT", callee_status);
+
+	if (kill(caller, SIGKILL) != 0)
+		cheribsdtest_failure_err("kill");
+
+	if (waitpid(caller, NULL, 0) != caller)
+		cheribsdtest_failure_err("waitpid");
+
+	cheribsdtest_success();
+}
+
+static void
+switcher_jump_untagged_child(void)
+{
+
+	/* A jump to C64 code needs bit 0 of the address set. */
+	switcher_jump_child((void *)(uintptr_t)
+	    (cheri_getaddress(switcher_entry()) | 1));
+}
+
+CHERIBSDTEST(colocation_switcher_jump_untagged,
+    "Check that a hosted callee that jumps to the switcher's address through "
+    "an untagged capability gets the signal itself, and that its caller lives "
+    "on",
+    .ct_child_func = switcher_jump_untagged_child,
+    .ct_xfail_reason =
+	"The kernel takes any fault at a switcher's address for a fault of the "
+	"switcher's own, and signals the process whose thread faulted")
+{
+	switcher_jump_test();
+}
+
+/*
+ * A page this close to the switcher gives a capability that stays valid when
+ * its address is moved to the switcher, outside its bounds.
+ */
+#define	SWITCHER_JUMP_NEARBY_PAGES	12
+
+static void
+switcher_jump_out_of_bounds_child(void)
+{
+	void *page, *target;
+	ptraddr_t switcher;
+	int i;
+
+	switcher = cheri_getaddress(switcher_entry());
+
+	for (i = 1; i <= SWITCHER_JUMP_NEARBY_PAGES; i++) {
+		page = mmap((void *)(uintptr_t)(rounddown2(switcher,
+		    PAGE_SIZE) - i * PAGE_SIZE), PAGE_SIZE,
+		    PROT_READ | PROT_EXEC, MAP_ANON | MAP_PRIVATE, -1, 0);
+		if (page == MAP_FAILED)
+			err(EX_OSERR, "mmap");
+
+		target = cheri_setaddress(page, switcher | 1);
+		if (cheri_gettag(target))
+			switcher_jump_child(target);
+	}
+
+	errx(EX_SOFTWARE, "no page near the switcher");
+}
+
+CHERIBSDTEST(colocation_switcher_jump_out_of_bounds,
+    "Check that a hosted callee that jumps to the switcher's address through a "
+    "valid capability whose bounds exclude it gets the signal itself, and that "
+    "its caller lives on",
+    .ct_child_func = switcher_jump_out_of_bounds_child,
+    .ct_xfail_reason =
+	"The kernel takes any fault at a switcher's address for a fault of the "
+	"switcher's own, and signals the process whose thread faulted")
+{
+	switcher_jump_test();
+}
+
+static void
+switcher_jump_sealed_child(void)
+{
+
+	switcher_jump_child(switcher_entry());
+}
+
+CHERIBSDTEST(colocation_switcher_jump_sealed,
+    "Check that a hosted callee that jumps to the switcher through the sealed "
+    "capability from cosetup(2) gets the signal itself, and that its caller "
+    "lives on",
+    .ct_child_func = switcher_jump_sealed_child,
+    .ct_xfail_reason =
+	"The kernel takes any fault at a switcher's address for a fault of the "
+	"switcher's own, and signals the process whose thread faulted")
+{
+	switcher_jump_test();
+}
+#endif /* __aarch64__ */
+
 #define	COLOCATION_REENTRANT_COACCEPT_SERVICE	"colocation_reentrant_coaccept"
 
 static volatile sig_atomic_t reentrant_coaccept_errno;
