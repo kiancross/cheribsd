@@ -749,10 +749,28 @@ bool
 colocation_pc_in_switcher(struct thread *td, struct trapframe *trapframe)
 {
 	const struct sysentvec *sv;
+	void * __capability pc;
 	vm_offset_t addr;
 
 	sv = td->td_proc->p_sysent;
+	pc = (void * __capability)TRAPF_PC(trapframe);
 	addr = TRAPF_PC(trapframe);
+
+	/*
+	 * User code can fault with its PC at a switcher's address without
+	 * running the switcher: on Morello, a jump through a capability that
+	 * is invalid, or whose bounds exclude its address, faults at the
+	 * jump's target.  Apart from the cases in the XXX below, only the
+	 * switcher runs there with a valid, unsealed PC in bounds: the one
+	 * valid capability to a switcher that user code holds is the sealed one
+	 * from cosetup(2), which sigreturn(2) on RISC-V can put in a frame.
+	 *
+	 * XXX: a signal frame, ptrace(2), and the benchmark ABI can still give
+	 * user code an unsealed one.
+	 */
+	if (!cheri_gettag(pc) || cheri_getsealed(pc) ||
+	    !cheri_is_address_inbounds(pc, addr))
+		return (false);
 
 	if (addr >= sv->sv_cocall_base && addr < sv->sv_cocall_base + sv->sv_cocall_len)
 		return (true);

@@ -3813,10 +3813,7 @@ CHERIBSDTEST(colocation_switcher_jump_untagged,
     "Check that a hosted callee that jumps to the switcher's address through "
     "an untagged capability gets the signal itself, and that its caller lives "
     "on",
-    .ct_child_func = switcher_jump_untagged_child,
-    .ct_xfail_reason =
-	"The kernel takes any fault at a switcher's address for a fault of the "
-	"switcher's own, and signals the process whose thread faulted")
+    .ct_child_func = switcher_jump_untagged_child)
 {
 	switcher_jump_test();
 }
@@ -3855,10 +3852,7 @@ CHERIBSDTEST(colocation_switcher_jump_out_of_bounds,
     "Check that a hosted callee that jumps to the switcher's address through a "
     "valid capability whose bounds exclude it gets the signal itself, and that "
     "its caller lives on",
-    .ct_child_func = switcher_jump_out_of_bounds_child,
-    .ct_xfail_reason =
-	"The kernel takes any fault at a switcher's address for a fault of the "
-	"switcher's own, and signals the process whose thread faulted")
+    .ct_child_func = switcher_jump_out_of_bounds_child)
 {
 	switcher_jump_test();
 }
@@ -3874,10 +3868,7 @@ CHERIBSDTEST(colocation_switcher_jump_sealed,
     "Check that a hosted callee that jumps to the switcher through the sealed "
     "capability from cosetup(2) gets the signal itself, and that its caller "
     "lives on",
-    .ct_child_func = switcher_jump_sealed_child,
-    .ct_xfail_reason =
-	"The kernel takes any fault at a switcher's address for a fault of the "
-	"switcher's own, and signals the process whose thread faulted")
+    .ct_child_func = switcher_jump_sealed_child)
 {
 	switcher_jump_test();
 }
