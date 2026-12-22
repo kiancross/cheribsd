@@ -3509,10 +3509,7 @@ callee_stack_growth_wait_for(atomic_bool *flag, const char *when)
 CHERIBSDTEST(colocation_callee_stack_growth,
     "Check that a callee keeps the stack memory that it first used on its "
     "caller's thread once the caller has exited",
-    .ct_child_func = colocation_callee_stack_growth_child,
-    .ct_xfail_reason =
-	"Memory added to a callee's stack on its caller's thread belongs to "
-	"the caller, so the kernel unmaps it when the caller exits")
+    .ct_child_func = colocation_callee_stack_growth_child)
 {
 	struct callee_stack_growth_shared shared = { .grown = false };
 	struct callee_stack_growth_shared *sharedp;

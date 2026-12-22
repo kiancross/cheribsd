@@ -5958,7 +5958,7 @@ vm_map_stack_locked(vm_map_t map, vm_pointer_t addrbos, vm_size_t max_ssize,
 static int
 vm_map_growstack(vm_map_t map, vm_offset_t addr, vm_map_entry_t gap_entry)
 {
-	vm_map_entry_t stack_entry, tmp_entry;
+	vm_map_entry_t grown_entry, stack_entry, tmp_entry;
 	struct proc *p;
 	struct ucred *cred;
 	vm_pointer_t gap_end, gap_start, grow_start;
@@ -5975,6 +5975,17 @@ vm_map_growstack(vm_map_t map, vm_offset_t addr, vm_map_entry_t gap_entry)
 	int error __diagused;
 #endif
 
+	/*
+	 * XXX: The stack can belong to another process that shares this map:
+	 * one whose code curthread hosts, or the callee whose stack a cocall
+	 * copies a message to.  The limits, the stack guard setting, and the
+	 * swap charge below are still those of curproc, and RLIMIT_STACK is not
+	 * checked at all.  The charge stays after curproc exits.  The
+	 * alternative is to fail for such a stack, so that trapsignal() sends
+	 * hosted code home and the fault repeats there, but a cocall that
+	 * copies a message to an unmapped part of the callee's stack would then
+	 * fail.
+	 */
 	p = curproc;
 
 	/*
@@ -6147,10 +6158,17 @@ retry:
 			gap_deleted = false;
 		}
 		/* XXX-AM: Would be nice to just grow the object as below */
-		rv = vm_map_insert(map, NULL, 0, grow_start,
+		rv = vm_map_insert1(map, NULL, 0, grow_start,
 		    grow_start + grow_amount, prot, max, MAP_STACK_GROWS_DOWN,
-		    stack_entry->reservation);
-		if (rv != KERN_SUCCESS) {
+		    stack_entry->reservation, &grown_entry);
+		if (rv == KERN_SUCCESS) {
+			/*
+			 * The new entry's owner is curproc, whose exit would
+			 * unmap the entry, but the stack can belong to another
+			 * process that shares this map.
+			 */
+			grown_entry->owner = stack_entry->owner;
+		} else {
 			if (gap_deleted) {
 				rv1 = vm_map_insert1(map, NULL, 0, gap_start,
 				    gap_end, VM_PROT_NONE, VM_PROT_NONE,
