@@ -53,6 +53,7 @@
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <fenv.h>
 #include <kenv.h>
 #include <kvm.h>
 #include <libprocstat.h>
@@ -5922,6 +5923,86 @@ CHERIBSDTEST(colocation_one_callee_at_a_time,
 {
 	run_colocated_children(3,
 	    "two cocalls ran the callee at the same time");
+}
+
+#define	COLOCATION_ROUNDING_MODE_SERVICE	"colocation_rounding_mode"
+
+static void
+colocation_rounding_mode_callee(void)
+{
+	intcap_t buf = 0;
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_ROUNDING_MODE_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	if (fesetround(FE_DOWNWARD) != 0)
+		errx(EX_SOFTWARE, "fesetround");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	buf = fegetround();
+
+	/* Change the mode while serving, so that the caller can see a leak. */
+	if (fesetround(FE_TOWARDZERO) != 0)
+		errx(EX_SOFTWARE, "fesetround");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	errx(EX_SOFTWARE, "second coaccept returned");
+}
+
+#if defined(__riscv)
+#define	COLOCATION_ROUNDING_MODE_XFAIL					\
+	"The switchers do not save or restore fcsr, which holds the "	\
+	"rounding mode"
+#else
+#define	COLOCATION_ROUNDING_MODE_XFAIL	NULL
+#endif
+
+/*
+ * XXX: on arm64, the colocation_fp_status_control tests already check the
+ * rounding mode, as part of FPCR.  This test is built there too, because the
+ * RISC-V tests have never been run, and a test built only for RISC-V would
+ * itself be untested.  The alternative is to build it only for RISC-V.
+ */
+CHERIBSDTEST(colocation_rounding_mode,
+    "Check that a caller and a callee that set different floating-point "
+    "rounding modes each keep their own across a cocall",
+    .ct_child_func = colocation_rounding_mode_callee,
+    .ct_xfail_reason = COLOCATION_ROUNDING_MODE_XFAIL)
+{
+	void *target;
+	intcap_t callee_mode = 0;
+	int caller_mode;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_ROUNDING_MODE_SERVICE, pid);
+
+	CHERIBSDTEST_VERIFY2(fesetround(FE_UPWARD) == 0, "fesetround");
+	cocall_or_fail(target, &callee_mode, sizeof(callee_mode), &callee_mode,
+	    sizeof(callee_mode));
+	caller_mode = fegetround();
+
+	CHERIBSDTEST_VERIFY2(caller_mode == FE_UPWARD,
+	    "the caller's rounding mode is %#x, expected %#x", caller_mode,
+	    FE_UPWARD);
+	CHERIBSDTEST_VERIFY2(callee_mode == FE_DOWNWARD,
+	    "the callee's rounding mode is %#x, expected %#x",
+	    (int)callee_mode, FE_DOWNWARD);
+
+	cheribsdtest_success();
 }
 
 #if defined(__aarch64__)
