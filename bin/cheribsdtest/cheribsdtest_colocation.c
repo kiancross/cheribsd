@@ -54,6 +54,7 @@
 #include <kenv.h>
 #include <kvm.h>
 #include <libprocstat.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -4266,6 +4267,296 @@ CHERIBSDTEST(colocation_switcher_jump_sealed,
 	switcher_jump_test();
 }
 #endif /* __aarch64__ */
+
+#ifdef CHERIBSD_THREAD_TESTS
+/* How long a client's exit, or its cocall to an idle callee, may take. */
+#define	THREADED_CALLER_LIMIT_SEC	5
+
+/* How long A may take to start and to reach B. */
+#define	THREADED_CALLER_START_LIMIT_SEC	15
+
+/* How and when T2 ends A, and the flags that it waits for. */
+struct threaded_caller_end {
+	void		(*end)(void);
+	bool		 after_reply;
+	atomic_bool	 hosting;	/* B's code is on TA */
+	atomic_bool	 returned;	/* A's cocall has returned */
+};
+
+/* What the test process P shares with B. */
+struct threaded_caller_shared {
+	atomic_bool	hosting;	/* B's code is on TA */
+	atomic_bool	release;	/* B's code on TA may reply */
+};
+
+static void __dead2
+threaded_caller_callee(void)
+{
+	struct threaded_caller_shared *shared;
+	atomic_bool *hosting;
+	intcap_t buf = 0;
+
+	/* P's cocall delivers a pointer to what P shares. */
+	if (coaccept(NULL, &buf, sizeof(buf), &shared, sizeof(shared)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/* A's cocall delivers a pointer to A's flag. */
+	if (coaccept(NULL, &buf, sizeof(buf), &hosting, sizeof(hosting)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	/*
+	 * On TA.  Tell P first, because T2 can end A as soon as A's flag is
+	 * set.  A syscall would move B's code off TA, so spin without one.
+	 */
+	atomic_store(&shared->hosting, true);
+	atomic_store(hosting, true);
+	while (!atomic_load(&shared->release))
+		;
+
+	for (;;) {
+		if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+			err(EX_OSERR, "coaccept");
+	}
+}
+
+/* A's second thread, T2, which ends A's process. */
+static void *
+threaded_caller_t2(void *arg)
+{
+	struct threaded_caller_end *how = arg;
+
+	while (!atomic_load(how->after_reply ? &how->returned : &how->hosting))
+		usleep(1000);
+
+	how->end();
+	errx(EX_SOFTWARE, "T2 did not end the process");
+}
+
+static void __dead2
+threaded_caller_caller(void *target, struct threaded_caller_end *how)
+{
+	atomic_bool *hosting;
+	intcap_t buf = 0;
+	pthread_t t2;
+	int error;
+
+	error = pthread_create(&t2, NULL, threaded_caller_t2, how);
+	if (error != 0)
+		errc(EX_OSERR, error, "pthread_create");
+
+	hosting = &how->hosting;
+	if (cocall(target, &hosting, sizeof(hosting), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "cocall");
+
+	atomic_store(&how->returned, true);
+	for (;;)
+		pause();
+}
+
+/* The three children: callee B, caller A, and later client C. */
+static void
+threaded_caller_child(const char *service, const char *caller_service,
+    struct threaded_caller_end *how)
+{
+	void *target;
+	intcap_t buf = 0;
+
+	if (coregister_wins(service))
+		threaded_caller_callee();		/* callee B */
+
+	target = child_wait_for_service(service);
+	if (coregister_wins(caller_service))
+		threaded_caller_caller(target, how);	/* caller A */
+
+	/* client C */
+	if (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "cocall");
+	_exit(0);
+}
+
+static bool
+threaded_caller_child_ends(pid_t pid, int *statusp)
+{
+	time_t deadline;
+	pid_t waited;
+
+	deadline = time(NULL) + THREADED_CALLER_LIMIT_SEC;
+	while ((waited = waitpid(pid, statusp, WNOHANG)) == 0) {
+		if (time(NULL) >= deadline)
+			return (false);
+		usleep(1000);
+	}
+	if (waited != pid)
+		cheribsdtest_failure_err("waitpid");
+
+	return (true);
+}
+
+static void
+threaded_caller_check_status(const char *name, int status)
+{
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "%s status 0x%x", name, status);
+}
+
+static void
+threaded_caller_run(const char *service, const char *caller_service,
+    bool release_at_once)
+{
+	struct threaded_caller_shared shared;
+	struct threaded_caller_shared *sharedp;
+	void *target;
+	intcap_t buf = 0;
+	time_t deadline;
+	pid_t callee, caller, client;
+	int status;
+
+	atomic_init(&shared.hosting, false);
+	atomic_init(&shared.release, release_at_once);
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(service, callee);
+
+	sharedp = &shared;
+	cocall_or_fail(target, &sharedp, sizeof(sharedp), &buf, sizeof(buf));
+
+	caller = fork();
+	if (caller == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (caller == 0)
+		cheribsdtest_coexec_child();
+
+	/* However slowly A starts, its time to end starts with B's code on TA. */
+	deadline = time(NULL) + THREADED_CALLER_START_LIMIT_SEC;
+	while (!atomic_load(&shared.hosting)) {
+		if (time(NULL) >= deadline)
+			cheribsdtest_failure_errx("B's code did not reach TA "
+			    "within %d seconds",
+			    THREADED_CALLER_START_LIMIT_SEC);
+		usleep(1000);
+	}
+
+	/*
+	 * A may end at once, or only when B's code has left TA, so if A does
+	 * not end while B's code spins, let that code reply.
+	 */
+	if (!threaded_caller_child_ends(caller, &status)) {
+		atomic_store(&shared.release, true);
+		if (!threaded_caller_child_ends(caller, &status))
+			cheribsdtest_failure_errx("A did not end within %d "
+			    "seconds of B's reply", THREADED_CALLER_LIMIT_SEC);
+	}
+	threaded_caller_check_status("A", status);
+	atomic_store(&shared.release, true);
+
+	/*
+	 * The kernel removed A's name when TA ended.  Take the name here, or C
+	 * would register it and run as a second A.
+	 */
+	if (coregister(caller_service, NULL) != 0)
+		cheribsdtest_failure_err("coregister");
+
+	client = fork();
+	if (client == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (client == 0)
+		cheribsdtest_coexec_child();
+
+	if (!threaded_caller_child_ends(client, &status))
+		cheribsdtest_failure_errx("C's cocall to B did not return "
+		    "within %d seconds of A's end", THREADED_CALLER_LIMIT_SEC);
+	threaded_caller_check_status("C", status);
+
+	cheribsdtest_success();
+}
+
+static void
+threaded_caller_end_by_exit(void)
+{
+
+	_exit(0);
+}
+
+#define	COLOCATION_THREADED_CALLER_EXIT_SERVICE				\
+	"colocation_threaded_caller_exit"
+
+static void
+colocation_threaded_caller_exit_child(void)
+{
+	static struct threaded_caller_end how = {
+		.end = threaded_caller_end_by_exit,
+	};
+
+	threaded_caller_child(COLOCATION_THREADED_CALLER_EXIT_SERVICE,
+	    COLOCATION_THREADED_CALLER_EXIT_SERVICE "_caller", &how);
+}
+
+/*
+ * Three colocated processes share the test process P's vmspace: B is the
+ * callee, A is a caller with threads TA and T2, and C is a client that cocalls
+ * B once A has ended.  P cocalls B first, to give B a pointer to the flags that
+ * the two share.
+ *
+ *	A>B		=> {TA->B, (A)}
+ *	T2 ends A	|= {TB->B}
+ *	C>B
+ *	C<B
+ *
+ * Property under test: when T2 ends A's process while B's code runs on TA, B
+ * keeps its code, and C's cocall to B returns.
+ */
+CHERIBSDTEST(colocation_threaded_caller_exit,
+    "Check that a callee still serves other clients after a caller's second "
+    "thread calls exit(2) while the callee's code runs on its first",
+    .ct_child_func = colocation_threaded_caller_exit_child,
+    .ct_xfail_reason =
+	"An exit ends a caller's thread together with the callee's code that "
+	"runs on it, so the callee never replies and its lock stays taken")
+{
+	threaded_caller_run(COLOCATION_THREADED_CALLER_EXIT_SERVICE,
+	    COLOCATION_THREADED_CALLER_EXIT_SERVICE "_caller", false);
+}
+
+#define	COLOCATION_THREADED_CALLER_EXIT_AFTER_REPLY_SERVICE		\
+	"colocation_threaded_caller_exit_after_reply"
+
+static void
+colocation_threaded_caller_exit_after_reply_child(void)
+{
+	static struct threaded_caller_end how = {
+		.end = threaded_caller_end_by_exit,
+		.after_reply = true,
+	};
+
+	threaded_caller_child(
+	    COLOCATION_THREADED_CALLER_EXIT_AFTER_REPLY_SERVICE,
+	    COLOCATION_THREADED_CALLER_EXIT_AFTER_REPLY_SERVICE "_caller",
+	    &how);
+}
+
+/*
+ * The control for the test above: T2 ends A only once B has replied to
+ * A's cocall, so no code of B's is on TA.
+ */
+CHERIBSDTEST(colocation_threaded_caller_exit_after_reply,
+    "Check that a callee still serves other clients after a caller's second "
+    "thread calls exit(2) once the callee has replied to its first",
+    .ct_child_func = colocation_threaded_caller_exit_after_reply_child)
+{
+	threaded_caller_run(COLOCATION_THREADED_CALLER_EXIT_AFTER_REPLY_SERVICE,
+	    COLOCATION_THREADED_CALLER_EXIT_AFTER_REPLY_SERVICE "_caller",
+	    true);
+}
+
+#endif /* CHERIBSD_THREAD_TESTS */
 
 #define	COLOCATION_REENTRANT_COACCEPT_SERVICE	"colocation_reentrant_coaccept"
 
