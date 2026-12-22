@@ -38,8 +38,9 @@
 .option capmode
 
 /*
- * Register usage: we save and restore csp and cra.  The rest gets zeroed;
- * the libc wrappers are responsible for saving and restoring the context.
+ * Register usage: we save and restore csp, cra, and fcsr.  The rest gets
+ * zeroed; the libc wrappers are responsible for saving and restoring the
+ * context.
  *
  * Layout of 'struct switchercb', pointed to by ct6/idc (caller) and,
  * later on, ct0 (callee), is described in sys/riscv/include/proc.h.
@@ -57,8 +58,7 @@ SWITCHER_ENTRY(switcher_cocall)
 	BRANCH_IF_NOT_MULTIPLE_OF_16 a5, .Linvalid_argument
 
 	/*
-	 * Save the caller's stack pointer and return address (PCC)
-	 * in the caller's control block.
+	 * Save the caller's CPU context in the caller's control block.
 	 */
 	SWITCHER_SAVE caller, start_label=switcher_cocall_save_start, \
 	    end_label=switcher_cocall_save_end

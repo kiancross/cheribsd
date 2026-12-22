@@ -88,6 +88,7 @@ ASSYM(SCB_TARGET_UNSEALCAP_OFF,
     offsetof(struct switchercb, scb_target_unsealcap));
 ASSYM(SCB_CSP_OFF, offsetof(struct switchercb, scb_csp));
 ASSYM(SCB_CRA_OFF, offsetof(struct switchercb, scb_cra));
+ASSYM(SCB_FCSR_OFF, offsetof(struct switchercb, scb_fcsr));
 ASSYM(SCB_INBUF_OFF, offsetof(struct switchercb, scb_inbuf));
 ASSYM(SCB_INLEN_OFF, offsetof(struct switchercb, scb_inlen));
 ASSYM(SCB_COOKIEP_OFF, offsetof(struct switchercb, scb_cookiep));

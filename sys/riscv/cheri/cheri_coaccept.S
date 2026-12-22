@@ -42,8 +42,9 @@
  * As in the cocall switcher, the "caller" is the code that called
  * cocall(2).  We -- the code calling into coaccept(2) -- are the callee.
  *
- * Register usage: we save and restore csp and cra.  The rest gets zeroed;
- * the libc wrappers are responsible for saving and restoring the context.
+ * Register usage: we save and restore csp, cra, and fcsr.  The rest gets
+ * zeroed; the libc wrappers are responsible for saving and restoring the
+ * context.
  *
  * While the PC is in a switcher, the kernel holds back caught signals, because
  * a handler's signal frame would hold the switcher's registers (see
@@ -86,8 +87,7 @@ SWITCHER_LABEL(switcher_coaccept_lock_end)
 	beqz	t1, .Lalready_waiting
 
 	/*
-	 * Save the callee's stack pointer and return address (PCC)
-	 * in the callee's control block.
+	 * Save the callee's CPU context in the callee's control block.
 	 */
 	SWITCHER_SAVE callee
 

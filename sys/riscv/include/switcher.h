@@ -47,6 +47,7 @@
 #define	SCB_TARGET_UNSEALCAP(X)	SCB_TARGET_UNSEALCAP_OFF(X)
 #define	SCB_CSP(X)		SCB_CSP_OFF(X)
 #define	SCB_CRA(X)		SCB_CRA_OFF(X)
+#define	SCB_FCSR(X)		SCB_FCSR_OFF(X)
 #define	SCB_INBUF(X)		SCB_INBUF_OFF(X)
 #define	SCB_INLEN(X)		SCB_INLEN_OFF(X)
 #define	SCB_COOKIEP(X)		SCB_COOKIEP_OFF(X)
@@ -71,7 +72,7 @@
 	.endm
 
 /*
- * Save the stack pointer and return address in the SCB at scb.
+ * Save the stack pointer, the return address, and fcsr in the SCB at scb.
  *
  * If start_label and end_label are given, define them as global labels around
  * the first store, the save's first access to the SCB, so that it can have a
@@ -86,15 +87,19 @@ SWITCHER_LABEL(\start_label)
 SWITCHER_LABEL(\end_label)
 	.endif
 	csc	cra, SCB_CRA(\scb)
+	frcsr	t1
+	csd	t1, SCB_FCSR(\scb)
 	.endm
 
 /*
- * Restore the stack pointer and return address that the switcher saved in
- * the SCB at scb.
+ * Restore the stack pointer, the return address, and fcsr that the switcher
+ * saved in the SCB at scb.
  */
 	.macro	SWITCHER_RESTORE scb
 	clc	csp, SCB_CSP(\scb)
 	clc	cra, SCB_CRA(\scb)
+	cld	t1, SCB_FCSR(\scb)
+	fscsr	t1
 	.endm
 
 /*
@@ -150,8 +155,9 @@ SWITCHER_LABEL(\end_label)
 
 /*
  * Zero every register that could leak another process's values, and return.
- * Leave a0 and t0, which hold the return value and the error flag, and ra and
- * sp, which have already been set to the values of the code we return to.
+ * Leave a0 and t0, which hold the return value and the error flag, and ra,
+ * sp, and fcsr, which have already been set to the values of the code we
+ * return to.
  *
  * XXX: We should use cclear here, but until it's supported in QEMU, zero
  * the registers one by one.

@@ -5956,14 +5956,6 @@ colocation_rounding_mode_callee(void)
 	errx(EX_SOFTWARE, "second coaccept returned");
 }
 
-#if defined(__riscv)
-#define	COLOCATION_ROUNDING_MODE_XFAIL					\
-	"The switchers do not save or restore fcsr, which holds the "	\
-	"rounding mode"
-#else
-#define	COLOCATION_ROUNDING_MODE_XFAIL	NULL
-#endif
-
 /*
  * XXX: on arm64, the colocation_fp_status_control tests already check the
  * rounding mode, as part of FPCR.  This test is built there too, because the
@@ -5973,8 +5965,7 @@ colocation_rounding_mode_callee(void)
 CHERIBSDTEST(colocation_rounding_mode,
     "Check that a caller and a callee that set different floating-point "
     "rounding modes each keep their own across a cocall",
-    .ct_child_func = colocation_rounding_mode_callee,
-    .ct_xfail_reason = COLOCATION_ROUNDING_MODE_XFAIL)
+    .ct_child_func = colocation_rounding_mode_callee)
 {
 	void *target;
 	intcap_t callee_mode = 0;

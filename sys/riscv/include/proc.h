@@ -99,6 +99,11 @@ struct switchercb {
 	void * __capability			scb_cra;
 
 	/*
+	 * (o) Floating-point control and status register (fcsr).
+	 */
+	register_t				scb_fcsr;
+
+	/*
 	 * (o) The inbuf and inlen arguments of cocall(2) or coaccept(2).
 	 */
 	void * __capability			scb_inbuf;
