@@ -5891,6 +5891,77 @@ CHERIBSDTEST(colocation_threaded_caller_exit_after_reply,
 	    true);
 }
 
+static void
+threaded_caller_end_by_exec(void)
+{
+
+	execl("/usr/bin/true", "true", (char *)NULL);
+	err(EX_OSERR, "execl");
+}
+
+#define	COLOCATION_THREADED_CALLER_EXEC_SERVICE				\
+	"colocation_threaded_caller_exec"
+
+static void
+colocation_threaded_caller_exec_child(void)
+{
+	static struct threaded_caller_end how = {
+		.end = threaded_caller_end_by_exec,
+	};
+
+	threaded_caller_child(COLOCATION_THREADED_CALLER_EXEC_SERVICE,
+	    COLOCATION_THREADED_CALLER_EXEC_SERVICE "_caller", &how);
+}
+
+CHERIBSDTEST(colocation_threaded_caller_exec,
+    "Check that a callee still serves other clients after a caller's second "
+    "thread calls execve(2) while the callee's code runs on its first",
+    .ct_child_func = colocation_threaded_caller_exec_child,
+    /*
+     * XXX: execve(2) ends TA once A has its new address space, which TA's SCB
+     * is not in.  With INVARIANTS, colocation_thread_exit() then panics.
+     */
+    .ct_check_skip = skip_known_panic,
+    .ct_xfail_reason =
+	"An execve(2) ends the caller's other thread where its SCB is not "
+	"mapped")
+{
+	threaded_caller_run(COLOCATION_THREADED_CALLER_EXEC_SERVICE,
+	    COLOCATION_THREADED_CALLER_EXEC_SERVICE "_caller", false);
+}
+
+#define	COLOCATION_THREADED_CALLER_EXEC_AFTER_REPLY_SERVICE		\
+	"colocation_threaded_caller_exec_after_reply"
+
+static void
+colocation_threaded_caller_exec_after_reply_child(void)
+{
+	static struct threaded_caller_end how = {
+		.end = threaded_caller_end_by_exec,
+		.after_reply = true,
+	};
+
+	threaded_caller_child(
+	    COLOCATION_THREADED_CALLER_EXEC_AFTER_REPLY_SERVICE,
+	    COLOCATION_THREADED_CALLER_EXEC_AFTER_REPLY_SERVICE "_caller",
+	    &how);
+}
+
+CHERIBSDTEST(colocation_threaded_caller_exec_after_reply,
+    "Check that a callee still serves other clients after a caller's second "
+    "thread calls execve(2) once the callee has replied to its first",
+    .ct_child_func = colocation_threaded_caller_exec_after_reply_child,
+    /* XXX: panics as colocation_threaded_caller_exec does. */
+    .ct_check_skip = skip_known_panic,
+    .ct_xfail_reason =
+	"An execve(2) ends the caller's other thread where its SCB is not "
+	"mapped")
+{
+	threaded_caller_run(COLOCATION_THREADED_CALLER_EXEC_AFTER_REPLY_SERVICE,
+	    COLOCATION_THREADED_CALLER_EXEC_AFTER_REPLY_SERVICE "_caller",
+	    true);
+}
+
 #endif /* CHERIBSD_THREAD_TESTS */
 
 #define	COLOCATION_TWO_CALLEES_B_SERVICE	"colocation_two_callees_b"
