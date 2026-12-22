@@ -171,12 +171,12 @@ SWITCHER_LABEL(switcher_cocall_copy_onfault)
 	 * faults on a bad buffer.
 	 */
 
-	/* Clear state in the callee's scb. */
+	/*
+	 * Release the callee's lock, but leave this cocall's cookie and partial
+	 * copy.  They are the callee's memory, and mean nothing to it until a
+	 * cocall succeeds and writes them again.
+	 */
 	clc	ct1, SCB_TARGET_SCB(caller)
-	clc	ct2, SCB_COOKIEP(ct1)
-	beqz	t2, .Lonfault_cookie_done
-	csc	cnull, (ct2)
-.Lonfault_cookie_done:
 	fence	rw, w
 	csc	cnull, SCB_CALLER_SCB(ct1)
 
