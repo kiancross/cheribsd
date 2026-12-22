@@ -3385,6 +3385,176 @@ CHERIBSDTEST(colocation_cogetcallerpid_after_caller_exit,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_CALLEE_STACK_GROWTH_SERVICE "colocation_callee_stack_growth"
+
+/* More than the 128 KiB of a stack that the kernel maps at first. */
+#define	CALLEE_STACK_GROWTH_SIZE	(512 * 1024)
+
+struct callee_stack_growth_shared {
+	atomic_bool	grown;
+	atomic_bool	caller_exited;
+	atomic_bool	checked;
+};
+
+/* Never returns, so that its frame stays in use. */
+static void __dead2 __noinline
+callee_stack_growth_use_stack(struct callee_stack_growth_shared *shared)
+{
+	volatile char data[CALLEE_STACK_GROWTH_SIZE];
+	size_t i;
+
+	/* No syscall until the loop ends, as it would send this code home. */
+	for (i = 0; i < sizeof(data); i += PAGE_SIZE)
+		data[i] = 1;
+
+	/*
+	 * Any syscall would do.  It sends this code home, so that the test
+	 * process kills a caller whose thread no longer runs this code.
+	 */
+	(void)getpid();
+	atomic_store(&shared->grown, true);
+
+	while (!atomic_load(&shared->caller_exited))
+		usleep(1000);
+
+	/* A read of a page that the kernel has unmapped kills this process. */
+	for (i = 0; i < sizeof(data); i += PAGE_SIZE)
+		(void)data[i];
+	atomic_store(&shared->checked, true);
+
+	for (;;)
+		pause();
+}
+
+static void __dead2
+callee_stack_growth_callee(void)
+{
+	struct callee_stack_growth_shared *shared;
+	intcap_t buf = 0;
+
+	/* The test process's cocall delivers a pointer to the shared fields. */
+	if (coaccept(NULL, &buf, sizeof(buf), &shared, sizeof(shared)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	if (coaccept(NULL, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "coaccept");
+
+	callee_stack_growth_use_stack(shared);
+}
+
+static void __dead2
+callee_stack_growth_caller(void)
+{
+	void *target;
+	intcap_t buf = 0;
+
+	target = child_wait_for_service(COLOCATION_CALLEE_STACK_GROWTH_SERVICE);
+
+	/* The test process kills A before B replies. */
+	if (cocall(target, &buf, sizeof(buf), &buf, sizeof(buf)) < 0)
+		err(EX_OSERR, "cocall");
+
+	errx(EX_SOFTWARE, "cocall returned");
+}
+
+static void
+colocation_callee_stack_growth_child(void)
+{
+	if (coregister_wins(COLOCATION_CALLEE_STACK_GROWTH_SERVICE))
+		callee_stack_growth_callee();		/* callee B */
+
+	callee_stack_growth_caller();			/* caller A */
+}
+
+/* Wait until the callee sets the flag.  Fail the test if a child ends first. */
+static void
+callee_stack_growth_wait_for(atomic_bool *flag, const char *when)
+{
+	pid_t waited;
+	int status;
+
+	while (!atomic_load(flag)) {
+		/*
+		 * WNOWAIT leaves the child a zombie; the atexit handler from
+		 * wait_for_service() reaps B.
+		 */
+		waited = waitpid(-1, &status, WNOHANG | WNOWAIT);
+		if (waited == -1)
+			cheribsdtest_failure_err("waitpid");
+
+		if (waited != 0)
+			cheribsdtest_failure_errx(
+			    "child %d ended %s the caller was killed: "
+			    "status 0x%x",
+			    waited, when, status);
+
+		usleep(1000);
+	}
+}
+
+/*
+ * Two colocated processes share the test process P's vmspace: B is the callee
+ * and A is the caller, with kernel threads TA and TB.  P cocalls B first, to
+ * give B a pointer to the fields that they share.
+ *
+ *	P>B
+ *	P<B
+ *	A>B		=> {TA->B, (A)}
+ *	B's stack grows
+ *	B@		=> {(A)}
+ *	A is killed
+ *
+ * Property under test: B can still use its whole stack.
+ */
+CHERIBSDTEST(colocation_callee_stack_growth,
+    "Check that a callee keeps the stack memory that it first used on its "
+    "caller's thread once the caller has exited",
+    .ct_child_func = colocation_callee_stack_growth_child,
+    .ct_xfail_reason =
+	"Memory added to a callee's stack on its caller's thread belongs to "
+	"the caller, so the kernel unmaps it when the caller exits")
+{
+	struct callee_stack_growth_shared shared = { .grown = false };
+	struct callee_stack_growth_shared *sharedp;
+	void *target;
+	intcap_t buf = 0;
+	pid_t callee, caller;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_CALLEE_STACK_GROWTH_SERVICE,
+	    callee);
+
+	sharedp = &shared;
+	cocall_or_fail(target, &sharedp, sizeof(sharedp), &buf, sizeof(buf));
+
+	caller = fork();
+	if (caller == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (caller == 0)
+		cheribsdtest_coexec_child();
+
+	callee_stack_growth_wait_for(&shared.grown, "before");
+
+	if (kill(caller, SIGKILL) != 0)
+		cheribsdtest_failure_err("kill");
+
+	if (waitpid(caller, NULL, 0) != caller)
+		cheribsdtest_failure_err("waitpid");
+
+	atomic_store(&shared.caller_exited, true);
+
+	callee_stack_growth_wait_for(&shared.checked, "after");
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_FIRST_COACCEPT_SERVICE	"colocation_first_coaccept"
 
 static void __dead2
