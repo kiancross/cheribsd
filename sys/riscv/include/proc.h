@@ -48,7 +48,8 @@ struct switchercb {
 	 *
 	 *  - A zero-length capability whose offset is the errno that
 	 *    cocall(2) returns: EAGAIN before the callee first calls
-	 *    coaccept(2), and ENOLINK once its thread has exited.
+	 *    coaccept(2), and ENOLINK once its thread has exited or its
+	 *    process has called execve(2).
 	 */
 	struct switchercb * __capability	scb_caller_scb;
 
@@ -66,7 +67,8 @@ struct switchercb {
 
 	/*
 	 * (h) Home thread: the thread that constructed this SCB with
-	 * cosetup(2), or NULL once that thread has exited.
+	 * cosetup(2), or NULL once that thread has exited or its process has
+	 * called execve(2).
 	 */
 	struct thread * __capability		scb_home_td;
 

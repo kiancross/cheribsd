@@ -5917,14 +5917,9 @@ CHERIBSDTEST(colocation_threaded_caller_exec,
     "Check that a callee still serves other clients after a caller's second "
     "thread calls execve(2) while the callee's code runs on its first",
     .ct_child_func = colocation_threaded_caller_exec_child,
-    /*
-     * XXX: execve(2) ends TA once A has its new address space, which TA's SCB
-     * is not in.  With INVARIANTS, colocation_thread_exit() then panics.
-     */
-    .ct_check_skip = skip_known_panic,
     .ct_xfail_reason =
-	"An execve(2) ends the caller's other thread where its SCB is not "
-	"mapped")
+	"An execve(2) ends a caller's thread together with the callee's code "
+	"that runs on it, so the callee never replies and its lock stays taken")
 {
 	threaded_caller_run(COLOCATION_THREADED_CALLER_EXEC_SERVICE,
 	    COLOCATION_THREADED_CALLER_EXEC_SERVICE "_caller", false);
@@ -5950,12 +5945,7 @@ colocation_threaded_caller_exec_after_reply_child(void)
 CHERIBSDTEST(colocation_threaded_caller_exec_after_reply,
     "Check that a callee still serves other clients after a caller's second "
     "thread calls execve(2) once the callee has replied to its first",
-    .ct_child_func = colocation_threaded_caller_exec_after_reply_child,
-    /* XXX: panics as colocation_threaded_caller_exec does. */
-    .ct_check_skip = skip_known_panic,
-    .ct_xfail_reason =
-	"An execve(2) ends the caller's other thread where its SCB is not "
-	"mapped")
+    .ct_child_func = colocation_threaded_caller_exec_after_reply_child)
 {
 	threaded_caller_run(COLOCATION_THREADED_CALLER_EXEC_AFTER_REPLY_SERVICE,
 	    COLOCATION_THREADED_CALLER_EXEC_AFTER_REPLY_SERVICE "_caller",
@@ -5970,14 +5960,7 @@ CHERIBSDTEST(colocation_threaded_caller_exec_after_reply,
  * and each of them reads the thread's SCB if it has one.
  */
 CHERIBSDTEST(colocation_exec_with_scb,
-    "Check that a program runs after execve(2) from a thread with an SCB",
-    /*
-     * XXX: the thread keeps its pointer to the old SCB, so the kernel kills the
-     * new program at its first syscall.  With INVARIANTS, its exit then panics.
-     */
-    .ct_check_skip = skip_known_panic,
-    .ct_xfail_reason =
-	"execve(2) leaves the thread with a pointer to its old SCB")
+    "Check that a program runs after execve(2) from a thread with an SCB")
 {
 	pid_t child;
 	int status;
@@ -6026,11 +6009,7 @@ exec_callee_callee(void)
 CHERIBSDTEST(colocation_exec_callee,
     "Check that a cocall to a callee that has called execve(2) fails with "
     "ENOLINK",
-    .ct_child_func = exec_callee_callee,
-    /* XXX: panics as colocation_exec_with_scb does. */
-    .ct_check_skip = skip_known_panic,
-    .ct_xfail_reason =
-	"execve(2) leaves the thread with a pointer to its old SCB")
+    .ct_child_func = exec_callee_callee)
 {
 	void *target;
 	intcap_t buf = 0;
@@ -6175,9 +6154,7 @@ exec_scb_page_run(void (*child)(ptraddr_t))
 
 CHERIBSDTEST(colocation_exec_scb_page,
     "Check that the kernel does not take a new program's page for an SCB when "
-    "the thread that called execve(2) had its SCB at that address",
-    .ct_xfail_reason =
-	"execve(2) leaves the thread with a pointer to its old SCB")
+    "the thread that called execve(2) had its SCB at that address")
 {
 	exec_scb_page_run(exec_scb_page_cosetup);
 }
@@ -6219,10 +6196,7 @@ exec_scb_page_sibling_cosetup(ptraddr_t address)
 CHERIBSDTEST(colocation_exec_sibling_scb_page,
     "Check that the kernel does not write to a new program's page when "
     "another thread of the process that called execve(2) had its SCB at that "
-    "address",
-    .ct_xfail_reason =
-	"execve(2) ends the thread, and clears its SCB, in the new address "
-	"space")
+    "address")
 {
 	exec_scb_page_run(exec_scb_page_sibling_cosetup);
 }

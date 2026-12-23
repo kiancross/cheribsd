@@ -1375,9 +1375,24 @@ exec_new_vmspace(struct image_params *imgp, struct sysentvec *sv)
 	struct thread *td = curthread;
 	vm_offset_t sv_minuser;
 	vm_map_t map;
+#ifdef CPU_CHERI
+	struct thread *td2;
+#endif
 
 	imgp->vmspace_destroyed = true;
 	imgp->sysent = sv;
+
+#ifdef CPU_CHERI
+	/*
+	 * The process's SCBs are not in the new address space, so detach its
+	 * threads from them while the old one is still current.  From here on
+	 * an error ends the process, so no thread needs its SCB again.
+	 * pre_execve() has stopped the other threads, so the list of threads
+	 * does not change.
+	 */
+	FOREACH_THREAD_IN_PROC(p, td2)
+		colocation_thread_exit(td2);
+#endif
 
 	if (p->p_sysent->sv_onexec_old != NULL)
 		p->p_sysent->sv_onexec_old(td);

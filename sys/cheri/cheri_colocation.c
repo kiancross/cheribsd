@@ -99,15 +99,16 @@ void * __capability	capfd_sealcap = (void * __capability)-1;
  *
  *      c - Constant once setup_scb() has written it.
  *
- *      h - Written only by the kernel, in setup_scb() and at thread exit.
+ *      h - Written only by the kernel, in setup_scb(), at thread exit, and in
+ *          execve(2).
  *
  *      o - Written only while this SCB's code is in a cocall, a coaccept, or a
  *          syscall.  The code is in only one of these at a time.  A callee
  *          writes these fields too, as it replies to the code's cocall.
  *
- *      g - Written only on this SCB's home thread, or by the kernel as it
- *          sends that thread's own code home, which it does only while the
- *          thread sleeps in covacate(2).
+ *      g - Written only on this SCB's home thread, by the kernel as it sends
+ *          that thread's own code home, which it does only while the thread
+ *          sleeps in covacate(2), or by execve(2) once the thread is stopped.
  *
  *      r - Written only by whatever moves this SCB's code: the switcher when
  *          it switches to that code, or the kernel when it sends that code
@@ -202,8 +203,9 @@ colocation_cleanup(struct thread *td)
 }
 
 /*
- * Return true if a thread of p has an SCB.  Each thread sets only its own
- * td_scb, so the caller must have stopped p's other threads.
+ * Return true if a thread of p has an SCB.  A thread's td_scb is set by that
+ * thread, and cleared by it or by execve(2) once the thread is stopped, so the
+ * caller must have stopped p's other threads.
  */
 bool
 colocation_proc_has_scb(struct proc *p)
@@ -234,8 +236,9 @@ colocation_copyin_scb(const struct switchercb * __capability scbcap,
 
 /*
  * Return the home thread of the SCB that scbcap points to, or NULL if that
- * thread has exited.  If the caller holds switcher_lock, the thread cannot
- * finish exiting until the caller releases the lock.
+ * thread has exited or its process has called execve(2).  If the caller holds
+ * switcher_lock, the thread cannot finish exiting until the caller releases the
+ * lock.
  */
 static struct thread *
 colocation_scb_home_td(const struct switchercb * __capability scbcap)
@@ -390,8 +393,8 @@ colocation_fetch_guest_cap(struct thread *td,
 
 /*
  * Return the home thread of td's guest.  Return NULL if td has no guest, if
- * the guest's home thread has exited, or if td's SCB cannot be read (td's
- * process is then killed).
+ * the guest's home thread is gone (it has exited, or its process has called
+ * execve(2)), or if td's SCB cannot be read (td's process is then killed).
  *
  * XXX: a guest's home thread can exit while the guest's code runs on td,
  * because nothing yet sends that code home first.  Until something does, the
@@ -445,7 +448,7 @@ colocation_thread_exit(struct thread *td)
 
 	/*
 	 * Set scb_caller_scb to a special "null" capability, so that cocall(2)
-	 * can see the callee thread is dead.
+	 * can see that the callee has gone.
 	 *
 	 * XXX: this is a plain store into the lock.  This SCB's code may still
 	 * run on another thread, where its coaccept can overwrite ENOLINK, and
@@ -457,7 +460,9 @@ colocation_thread_exit(struct thread *td)
 	 * Once td has exited, a new thread, perhaps in another process, can
 	 * reuse td's structure.  Clear scb_home_td under switcher_lock, so that
 	 * a reader holding the lock never acts on that new thread in place of
-	 * td.
+	 * td.  At execve(2), the calling thread lives on and runs the new
+	 * program, so the clear also stops colocation_vacate() from putting the
+	 * old program's code on it.
 	 */
 	SWITCHER_LOCK();
 	colocation_sucap(&tdcap->scb_home_td, NULL);
@@ -640,7 +645,7 @@ colocation_set_user_state(struct thread *td,
  * The guest's syscall can be covacate(2) itself, which the switcher issues when
  * the guest makes its first coaccept().
  *
- * Return false, without swapping, if the home thread has exited (td's process
+ * Return false, without swapping, if the home thread is gone (td's process
  * is then killed) or is not asleep in covacate(2).  In the second case, unless
  * the home thread is on its way to sleep there, first sleep until it enters
  * covacate(2), for at most about 10 ms.
@@ -809,7 +814,7 @@ colocation_vacate(struct thread *td,
  * ast_sig().  A guest's syscall or fault on td's thread must be handled on the
  * guest's home thread, as the guest's process, and a signal that ends or stops
  * td must not take the guest's code with it, so send the guest's code home.
- * Return false if the home thread has exited (td's process is then killed) or
+ * Return false if the home thread is gone (td's process is then killed) or
  * is not asleep in covacate(2), perhaps after a short sleep, and for a signal
  * while td's PC is in a switcher.  Also return false, and kill td's process, if
  * td's SCB cannot be read.
