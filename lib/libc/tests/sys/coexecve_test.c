@@ -40,6 +40,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <sched.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -246,6 +247,7 @@ ATF_TC_BODY(vfork_coexecvec, tc)
 	void *new_capv[2];
 	pid_t pid;
 	int cookie, error, status;
+	volatile bool shared = false;
 
 	new_capv[0] = (void *)&cookie;
 
@@ -255,12 +257,20 @@ ATF_TC_BODY(vfork_coexecvec, tc)
 	if (pid < 0) {
 		atf_tc_fail("vfork returned %d: %s", pid, strerror(errno));
 	} else if (pid == 0) {
+		shared = true;
 		error = coexecvec_helper(0, "vfork_coexecvec_h", new_capv, 1);
 		atf_tc_fail("coexecvec returned %d: %s", error, strerror(errno));
 	} else {
 		pid = waitpid(pid, &status, 0);
 		if (pid <= 0)
 			atf_tc_fail("waitpid returned %d: %s", pid, strerror(errno));
+
+		/*
+		 * Under c18n, vfork(2) is fork(2), and coexecvec(2) passes
+		 * capabilities only within one address space.
+		 */
+		if (!shared)
+			atf_tc_skip("vfork(2) did not share the address space");
 		ATF_REQUIRE_EQ(status, 0);
 	}
 }
