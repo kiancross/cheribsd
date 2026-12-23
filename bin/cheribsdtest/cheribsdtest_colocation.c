@@ -5964,6 +5964,45 @@ CHERIBSDTEST(colocation_threaded_caller_exec_after_reply,
 
 #endif /* CHERIBSD_THREAD_TESTS */
 
+/*
+ * execve(2) must leave the new program without the calling thread's SCB, which
+ * is not in the new address space.  A program that only exits makes syscalls,
+ * and each of them reads the thread's SCB if it has one.
+ */
+CHERIBSDTEST(colocation_exec_with_scb,
+    "Check that a program runs after execve(2) from a thread with an SCB",
+    /*
+     * XXX: the thread keeps its pointer to the old SCB, so the kernel kills the
+     * new program at its first syscall.  With INVARIANTS, its exit then panics.
+     */
+    .ct_check_skip = skip_known_panic,
+    .ct_xfail_reason =
+	"execve(2) leaves the thread with a pointer to its old SCB")
+{
+	pid_t child;
+	int status;
+
+	child = fork();
+	if (child == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (child == 0) {
+		if (cosetup(COSETUP_COCALL) != 0)
+			err(EX_OSERR, "cosetup");
+
+		execl("/usr/bin/true", "true", (char *)NULL);
+		err(EX_OSERR, "execl");
+	}
+
+	if (waitpid(child, &status, 0) != child)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "child status 0x%x", status);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_TWO_CALLEES_B_SERVICE	"colocation_two_callees_b"
 #define	COLOCATION_TWO_CALLEES_C_SERVICE	"colocation_two_callees_c"
 
