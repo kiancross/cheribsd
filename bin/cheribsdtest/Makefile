@@ -19,7 +19,8 @@ SUBDIR+=	mt-c18n
 .endif
 
 .if ${MACHINE_ABI:Mpurecap}
-SUBDIR+=	small-stack
+SUBDIR+=	scb-page \
+		small-stack
 .endif
 
 .if (${MACHINE_ABI:Mpurecap} && ${MACHINE_ABI:Mbenchmark}) || ${MK_LIB64CB} == "yes"

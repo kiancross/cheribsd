@@ -6070,6 +6070,165 @@ CHERIBSDTEST(colocation_exec_callee,
 	cheribsdtest_success();
 }
 
+/* cheribsdtest-scb-page is built only for a purecap world's own ABI. */
+#if defined(__CHERI_PURE_CAPABILITY__) && !defined(COMPAT_LIBCOMPAT)
+#define	EXEC_SCB_PAGE_PROGRAM	"/bin/cheribsdtest-scb-page"
+#define	EXEC_SCB_PAGE_CHUNK	(1024 * 1024)
+
+/* Return the address of the page of zeroes in EXEC_SCB_PAGE_PROGRAM. */
+static ptraddr_t
+exec_scb_page_address(void)
+{
+	FILE *fp;
+	unsigned long address;
+
+	fp = popen(EXEC_SCB_PAGE_PROGRAM " address", "r");
+	if (fp == NULL)
+		cheribsdtest_failure_err("popen");
+
+	if (fscanf(fp, "%lx", &address) != 1)
+		cheribsdtest_failure_errx("%s printed no address",
+		    EXEC_SCB_PAGE_PROGRAM);
+
+	if (pclose(fp) != 0)
+		cheribsdtest_failure_errx("%s failed", EXEC_SCB_PAGE_PROGRAM);
+
+	return (address);
+}
+
+static bool
+exec_scb_page_reserve(ptraddr_t start, size_t len)
+{
+
+	return (mmap((void *)(uintptr_t)start, len, PROT_NONE,
+	    MAP_ANON | MAP_PRIVATE | MAP_FIXED | MAP_EXCL, -1, 0) !=
+	    MAP_FAILED);
+}
+
+/*
+ * Give the calling thread an SCB at address.  cosetup(2) uses the first free
+ * page of the address space, so first fill every hole below address.
+ */
+static void
+exec_scb_page_cosetup(ptraddr_t address)
+{
+	void *code, *data;
+	ptraddr_t chunk, page;
+	size_t len;
+
+	for (chunk = 0; chunk < address; chunk += len) {
+		len = MIN(EXEC_SCB_PAGE_CHUNK, address - chunk);
+		if (chunk != 0 && exec_scb_page_reserve(chunk, len))
+			continue;
+
+		/* Part of the chunk is in use, so fill it page by page. */
+		for (page = chunk; page < chunk + len; page += PAGE_SIZE)
+			(void)exec_scb_page_reserve(page, PAGE_SIZE);
+	}
+
+	if (_cosetup(COSETUP_COCALL, &code, &data) != 0)
+		err(EX_OSERR, "_cosetup");
+
+	if (cheri_getaddress(data) != address)
+		errx(EX_SOFTWARE, "the SCB is at %#lx, not %#lx",
+		    (unsigned long)cheri_getaddress(data),
+		    (unsigned long)address);
+}
+
+/* Run child(address) in a new process, and check how its new program ends. */
+static void
+exec_scb_page_run(void (*child)(ptraddr_t))
+{
+	ptraddr_t address;
+	pid_t pid;
+	int status;
+
+	address = exec_scb_page_address();
+
+	pid = fork();
+	if (pid == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (pid == 0) {
+		child(address);
+		execl(EXEC_SCB_PAGE_PROGRAM, EXEC_SCB_PAGE_PROGRAM,
+		    (char *)NULL);
+		err(EX_OSERR, "execl");
+	}
+
+	if (waitpid(pid, &status, 0) != pid)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFEXITED(status), "child status 0x%x", status);
+
+	CHERIBSDTEST_VERIFY2(WEXITSTATUS(status) != 1,
+	    "the kernel changed the new program's page");
+
+	CHERIBSDTEST_VERIFY2(WEXITSTATUS(status) != 2,
+	    "the kernel uses the new program's page as an SCB");
+
+	CHERIBSDTEST_VERIFY2(WEXITSTATUS(status) == 0,
+	    "child exit status %d", WEXITSTATUS(status));
+
+	cheribsdtest_success();
+}
+
+CHERIBSDTEST(colocation_exec_scb_page,
+    "Check that the kernel does not take a new program's page for an SCB when "
+    "the thread that called execve(2) had its SCB at that address",
+    .ct_xfail_reason =
+	"execve(2) leaves the thread with a pointer to its old SCB")
+{
+	exec_scb_page_run(exec_scb_page_cosetup);
+}
+
+#ifdef CHERIBSD_THREAD_TESTS
+struct exec_scb_page_sibling {
+	ptraddr_t	address;
+	atomic_bool	ready;
+};
+
+static void *
+exec_scb_page_sibling_start(void *arg)
+{
+	struct exec_scb_page_sibling *sibling = arg;
+
+	exec_scb_page_cosetup(sibling->address);
+	atomic_store(&sibling->ready, true);
+	for (;;)
+		pause();
+}
+
+static void
+exec_scb_page_sibling_cosetup(ptraddr_t address)
+{
+	static struct exec_scb_page_sibling sibling;
+	pthread_t thread;
+	int error;
+
+	sibling.address = address;
+	error = pthread_create(&thread, NULL, exec_scb_page_sibling_start,
+	    &sibling);
+	if (error != 0)
+		errc(EX_OSERR, error, "pthread_create");
+
+	while (!atomic_load(&sibling.ready))
+		usleep(1000);
+}
+
+CHERIBSDTEST(colocation_exec_sibling_scb_page,
+    "Check that the kernel does not write to a new program's page when "
+    "another thread of the process that called execve(2) had its SCB at that "
+    "address",
+    .ct_xfail_reason =
+	"execve(2) ends the thread, and clears its SCB, in the new address "
+	"space")
+{
+	exec_scb_page_run(exec_scb_page_sibling_cosetup);
+}
+#endif /* CHERIBSD_THREAD_TESTS */
+#endif /* __CHERI_PURE_CAPABILITY__ && !COMPAT_LIBCOMPAT */
+
 #define	COLOCATION_TWO_CALLEES_B_SERVICE	"colocation_two_callees_b"
 #define	COLOCATION_TWO_CALLEES_C_SERVICE	"colocation_two_callees_c"
 
