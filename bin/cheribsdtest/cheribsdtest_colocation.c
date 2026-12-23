@@ -6003,6 +6003,73 @@ CHERIBSDTEST(colocation_exec_with_scb,
 	cheribsdtest_success();
 }
 
+#define	COLOCATION_EXEC_CALLEE_SERVICE	"colocation_exec_callee"
+
+static void __dead2
+exec_callee_callee(void)
+{
+
+	if (cosetup(COSETUP_COACCEPT) != 0)
+		err(EX_OSERR, "cosetup");
+
+	if (coregister(COLOCATION_EXEC_CALLEE_SERVICE, NULL) != 0)
+		err(EX_OSERR, "coregister");
+
+	/* Wait until the test has looked up the service. */
+	raise(SIGSTOP);
+
+	/* The new program stops, so that it is still there for the cocall. */
+	execl("/bin/sh", "sh", "-c", "kill -STOP $$", (char *)NULL);
+	err(EX_OSERR, "execl");
+}
+
+CHERIBSDTEST(colocation_exec_callee,
+    "Check that a cocall to a callee that has called execve(2) fails with "
+    "ENOLINK",
+    .ct_child_func = exec_callee_callee,
+    /* XXX: panics as colocation_exec_with_scb does. */
+    .ct_check_skip = skip_known_panic,
+    .ct_xfail_reason =
+	"execve(2) leaves the thread with a pointer to its old SCB")
+{
+	void *target;
+	intcap_t buf = 0;
+	ssize_t received;
+	pid_t callee;
+	int status;
+
+	callee = fork();
+	if (callee == -1)
+		cheribsdtest_failure_err("fork");
+
+	if (callee == 0)
+		cheribsdtest_coexec_child();
+
+	target = wait_for_service(COLOCATION_EXEC_CALLEE_SERVICE, callee);
+
+	if (waitpid(callee, &status, WUNTRACED) != callee)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFSTOPPED(status), "callee status 0x%x", status);
+
+	if (kill(callee, SIGCONT) != 0)
+		cheribsdtest_failure_err("kill");
+
+	if (waitpid(callee, &status, WUNTRACED) != callee)
+		cheribsdtest_failure_err("waitpid");
+
+	CHERIBSDTEST_VERIFY2(WIFSTOPPED(status),
+	    "new program's status 0x%x", status);
+
+	received = cocall(target, &buf, sizeof(buf), &buf, sizeof(buf));
+
+	CHERIBSDTEST_VERIFY2(received == -1 && errno == ENOLINK,
+	    "cocall returned %zd with errno %d, expected ENOLINK", received,
+	    errno);
+
+	cheribsdtest_success();
+}
+
 #define	COLOCATION_TWO_CALLEES_B_SERVICE	"colocation_two_callees_b"
 #define	COLOCATION_TWO_CALLEES_C_SERVICE	"colocation_two_callees_c"
 
